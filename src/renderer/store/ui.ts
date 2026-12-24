@@ -55,9 +55,9 @@ interface UIState {
 export const useUIStore = create<UIState>((set, get) => ({
   sidebarOpen: true,
   terminalOpen: false,
-  inspectorOpen: true,
-  sidebarWidth: 252,
-  inspectorWidth: 440,
+  inspectorOpen: false,
+  sidebarWidth: 256,
+  inspectorWidth: 460,
   terminalHeight: 220,
   sidebarTab: 'chats',
   inspectorTab: 'changes',

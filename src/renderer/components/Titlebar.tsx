@@ -89,13 +89,12 @@ export function Titlebar() {
         </button>
       </div>
       <div className="titlebar-center">
-        <button type="button" className="rig-summary" onClick={() => openInspector('rigs')} title="Open rig controls">
+        <button type="button" className="rig-summary" onClick={() => openInspector('rigs')} title={`${rigLabel} · ${activeRig?.rigId || requestedRigId || 'rig-basalt-01'} (open rig controls)`}>
           <span className={cn('status-dot', activeRig ? liveStatusClass(activeRig.state) : 'status-muted')} />
-          <Cpu size={13} strokeWidth={1.75} />
-          <span>{rigLabel}</span>
           <span className="rig-summary-model">{shortModel || 'No active model'}</span>
-          <span className="rig-summary-rate">{tokensPerSecond == null ? '- tok/s' : `${tokensPerSecond.toFixed(1)} tok/s`}</span>
-          <span className="rig-summary-rig">{activeRig?.rigId || requestedRigId || 'rig-basalt-01'}</span>
+          {tokensPerSecond != null && tokensPerSecond > 0 && (
+            <span className="rig-summary-rate">{tokensPerSecond.toFixed(0)} t/s</span>
+          )}
         </button>
       </div>
       <div className="titlebar-right">

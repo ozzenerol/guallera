@@ -7,6 +7,7 @@ import '@fontsource/jetbrains-mono/500.css'
 import App from './App'
 import './styles/tokens.css'
 import './styles/agent.css'
+import './styles/antigravity.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
