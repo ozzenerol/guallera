@@ -13,6 +13,11 @@ import { ipcChannels } from './ipcChannels'
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 
 const db = openDatabase()
+app.setName('guallera')
+if (process.platform === 'linux') {
+  const linuxApp = app as unknown as { setDesktopName?: (name: string) => void }
+  linuxApp.setDesktopName?.('guallera.desktop')
+}
 const repositories = createRepositories(db)
 const sessionId = randomUUID()
 const dbPath = getDatabasePath()
