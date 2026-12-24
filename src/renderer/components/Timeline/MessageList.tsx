@@ -55,6 +55,9 @@ export function MessageList({ messages }: { messages: Message[] }) {
               </div>
               {message.thoughtText && <ThoughtBlock text={message.thoughtText} durationMs={extended.thoughtDurationMs} />}
               {message.content.text && <Markdown content={message.content.text} />}
+              {!message.content.text && !message.thoughtText && (!extended.toolCalls || extended.toolCalls.length === 0) && (
+                <div className="assistant-thinking">Thinking...</div>
+              )}
               <MessageImages images={message.content.images} />
               {extended.toolCalls && extended.toolCalls.length > 0 && <ToolGroup calls={extended.toolCalls} />}
               {extended.subagents?.map((subagent, index) => <SubagentCard key={`${subagent.targetRig}-${index}`} subagent={subagent} />)}

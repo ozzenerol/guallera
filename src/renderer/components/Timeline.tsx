@@ -13,9 +13,24 @@ export function Timeline() {
   const error = useDataStore((state) => state.error)
   const scrollRef = useRef<HTMLDivElement>(null)
 
+  const stickBottomRef = useRef(true)
+
+  const handleScroll = () => {
+    const element = scrollRef.current
+    if (!element) return
+    const distance = element.scrollHeight - element.scrollTop - element.clientHeight
+    stickBottomRef.current = distance < 80
+  }
+
+  useEffect(() => {
+    stickBottomRef.current = true
+  }, [activeConversationId])
+
   useEffect(() => {
     const element = scrollRef.current
-    if (element) element.scrollTop = element.scrollHeight
+    if (element && stickBottomRef.current) {
+      element.scrollTop = element.scrollHeight
+    }
   }, [activeConversationId, messages])
 
   const latestSteps = [...messages].reverse().find((message) => {
@@ -26,7 +41,7 @@ export function Timeline() {
   return (
     <section className="timeline-pane" aria-label="Conversation timeline">
       {steps.length > 0 && <StepStrip steps={steps} />}
-      <div className="timeline-scroll" ref={scrollRef}>
+      <div className="timeline-scroll" ref={scrollRef} onScroll={handleScroll}>
         <div className="timeline-content">
           {error && <div className="inline-error" role="alert">{error}</div>}
           {messages.length > 0 ? <MessageList messages={messages} /> : (

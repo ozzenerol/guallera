@@ -36,26 +36,27 @@ export function CodeBlock({
 
   useEffect(() => {
     let active = true
-    setLines(null)
-    const highlight = async () => {
-      try {
-        const result = await codeToTokens(code, {
-          lang: language.toLowerCase() as BundledLanguage,
-          theme: 'github-dark-default',
-        })
-        if (active) setLines(result.tokens)
-      } catch {
+    const timer = window.setTimeout(() => {
+      void (async () => {
         try {
-          const result = await codeToTokens(code, { lang: 'text', theme: 'github-dark-default' })
+          const result = await codeToTokens(code, {
+            lang: language.toLowerCase() as BundledLanguage,
+            theme: 'github-dark-default',
+          })
           if (active) setLines(result.tokens)
         } catch {
-          if (active) setLines(code.split('\n').map(() => []))
+          try {
+            const result = await codeToTokens(code, { lang: 'text', theme: 'github-dark-default' })
+            if (active) setLines(result.tokens)
+          } catch {
+            if (active) setLines(code.split('\n').map(() => []))
+          }
         }
-      }
-    }
-    void highlight()
+      })()
+    }, 120)
     return () => {
       active = false
+      window.clearTimeout(timer)
     }
   }, [code, language])
 

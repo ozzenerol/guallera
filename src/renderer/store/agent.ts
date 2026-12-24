@@ -26,6 +26,41 @@ interface AgentState {
 }
 
 let unsubscribe: (() => void) | null = null
+const pendingDeltas = new Map<string, { thought: string; content: string; elapsedMs?: number }>()
+let deltaFrame: number | null = null
+
+function flushPendingDeltas(): void {
+  deltaFrame = null
+  if (pendingDeltas.size === 0) return
+  const batch = new Map(pendingDeltas)
+  pendingDeltas.clear()
+  useDataStore.setState((state) => ({
+    messages: state.messages.map((message) => {
+      const entry = batch.get(message.id)
+      if (!entry) return message
+      return {
+        ...message,
+        ...(entry.thought ? { thoughtText: `${message.thoughtText ?? ''}${entry.thought}` } : {}),
+        ...(entry.elapsedMs != null ? { thoughtDurationMs: entry.elapsedMs } : {}),
+        ...(entry.content ? { content: { ...message.content, text: `${message.content.text}${entry.content}` } } : {}),
+      }
+    }),
+  }))
+}
+
+function queueDelta(messageId: string, kind: 'thought' | 'content' | undefined, delta: string, elapsedMs?: number): void {
+  const entry = pendingDeltas.get(messageId) ?? { thought: '', content: '' }
+  if (kind === 'thought') {
+    entry.thought += delta
+    if (elapsedMs != null) entry.elapsedMs = elapsedMs
+  } else {
+    entry.content += delta
+  }
+  pendingDeltas.set(messageId, entry)
+  if (deltaFrame == null) {
+    deltaFrame = window.requestAnimationFrame(flushPendingDeltas)
+  }
+}
 
 function sortedMessages(messages: Message[]): Message[] {
   return [...messages].sort((left, right) => {
@@ -137,19 +172,11 @@ function handleEvent(event: AgentEvent): void {
       break
     case 'message:delta': {
       if (!event.messageId || !event.delta) break
-      updateMessage(event.messageId, (message) => event.kind === 'thought'
-        ? {
-            ...message,
-            thoughtText: `${message.thoughtText ?? ''}${event.delta}`,
-            thoughtDurationMs: event.elapsedMs,
-          }
-        : {
-            ...message,
-            content: { ...message.content, text: `${message.content.text}${event.delta}` },
-          })
+      queueDelta(event.messageId, event.kind, event.delta, event.elapsedMs)
       break
     }
     case 'message:updated':
+      flushPendingDeltas()
       if (event.message) {
         upsertMessage(event.message)
         if (event.message.promptTokens != null) {

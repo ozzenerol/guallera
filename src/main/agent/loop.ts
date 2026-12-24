@@ -73,24 +73,18 @@ export class AgentLoop {
   async start(input: AgentStartInput): Promise<AgentStartResult> {
     const existing = this.active.get(input.conversationId)
     if (existing && !existing.finished) throw new Error('This conversation already has a running turn')
-    const conversation = this.repositories.conversations.getOrThrow(input.conversationId)
+    let conversation = this.repositories.conversations.getOrThrow(input.conversationId)
     const workspace = workspaceForConversation(this.repositories, input.conversationId)
     const userMessage = this.repositories.messages.get(input.userMessageId)
     if (!userMessage || userMessage.conversationId !== input.conversationId || userMessage.role !== 'user') {
       throw new Error('User message not found for this conversation')
     }
+    if (conversation.title === 'New conversation' && userMessage.content.text.trim()) {
+      const autoTitle = userMessage.content.text.trim().replace(/\s+/g, ' ').slice(0, 48)
+      conversation = this.repositories.conversations.rename(conversation.id, autoTitle)
+    }
     const controller = new AbortController()
     const rigId = userMessage.rigId ?? conversation.orchestratorRig
-    const snapshot = await this.rigManager.getSnapshot()
-    const roleBinding = resolveRoleBinding(snapshot.config, 'orchestrator', snapshot.rigs)
-    const binding = rigId === roleBinding.rigId
-      ? { ...roleBinding, modelId: userMessage.modelId ?? roleBinding.modelId }
-      : { rigId, modelId: userMessage.modelId }
-    const target = await this.llm.resolveTarget('orchestrator', controller.signal, binding)
-    if (userMessage.modelId) {
-      target.model = userMessage.modelId
-      target.modelId = userMessage.modelId
-    }
     const registry = new ToolRegistry()
     let sessionApprovals = this.sessionApprovals.get(input.conversationId)
     if (!sessionApprovals) {
@@ -103,8 +97,8 @@ export class AgentLoop {
       turnIndex: userMessage.turnIndex,
       role: 'assistant',
       content: { text: '', images: [] },
-      modelId: target.model,
-      rigId: target.rigId,
+      modelId: userMessage.modelId ?? null,
+      rigId,
     })
     const turn: ActiveTurn = {
       conversation,
@@ -115,7 +109,7 @@ export class AgentLoop {
       permissions: undefined as unknown as PermissionManager,
       snapshots,
       registry,
-      target,
+      target: undefined as unknown as LLMTarget,
       currentMessageId: assistantMessage.id,
       finished: false,
     }
@@ -293,8 +287,22 @@ export class AgentLoop {
   }
 
   private async run(turn: ActiveTurn): Promise<void> {
-    const history = await this.loadHistory(turn.conversation.id, turn.turnIndex)
-    const prefix = await this.stablePrefix(turn.workspace, turn.registry)
+    const rigId = turn.userMessage.rigId ?? turn.conversation.orchestratorRig
+    const snapshot = await this.rigManager.getSnapshot()
+    const roleBinding = resolveRoleBinding(snapshot.config, 'orchestrator', snapshot.rigs)
+    const binding = rigId === roleBinding.rigId
+      ? { ...roleBinding, modelId: turn.userMessage.modelId ?? roleBinding.modelId }
+      : { rigId, modelId: turn.userMessage.modelId }
+    const target = await this.llm.resolveTarget('orchestrator', turn.controller.signal, binding)
+    if (turn.userMessage.modelId) {
+      target.model = turn.userMessage.modelId
+      target.modelId = turn.userMessage.modelId
+    }
+    turn.target = target
+    const [history, prefix] = await Promise.all([
+      this.loadHistory(turn.conversation.id, turn.turnIndex),
+      this.stablePrefix(turn.workspace, turn.registry),
+    ])
     const messages: ChatMessage[] = [
       { role: 'system', content: prefix.system },
       ...history,
@@ -414,6 +422,7 @@ export class AgentLoop {
         }
         const startedAt = Date.now()
         const liveOutput = { stdout: '', stderr: '', truncated: false }
+        let lastOutputEmit = 0
         const context: ToolContext = {
           workspace: turn.workspace,
           conversationId: turn.conversation.id,
@@ -435,6 +444,9 @@ export class AgentLoop {
             else liveOutput.stderr += chunk.data
             liveOutput.stdout = liveOutput.stdout.slice(-MAX_OUTPUT_CHARS)
             liveOutput.stderr = liveOutput.stderr.slice(-MAX_OUTPUT_CHARS)
+            const nowMs = Date.now()
+            if (nowMs - lastOutputEmit < 50) return
+            lastOutputEmit = nowMs
             const outputResult = {
               content: [liveOutput.stdout, liveOutput.stderr].filter(Boolean).join('\n'),
               stdout: liveOutput.stdout,
@@ -469,8 +481,10 @@ export class AgentLoop {
           durationMs,
         })
         this.emitTool(turn, assistant.id, completed)
-        await turn.snapshots.refreshAfter(turn.conversation.id, turn.turnIndex)
-        this.emitChanges(turn)
+        if (name === 'write_file' || name === 'edit_file' || name === 'run_command' || name === 'spawn_subagent') {
+          await turn.snapshots.refreshAfter(turn.conversation.id, turn.turnIndex)
+          this.emitChanges(turn)
+        }
         messages.push(toolToChat(callId, result))
       }
     }
