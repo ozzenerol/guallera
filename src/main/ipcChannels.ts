@@ -34,4 +34,15 @@ export const ipcChannels = {
   app: {
     sessionInfo: 'app:session-info',
   },
+  rigs: {
+    snapshot: 'rigs:snapshot',
+    getSnapshot: 'rigs:get-snapshot',
+    listModels: 'rigs:list-models',
+    getParams: 'rigs:get-params',
+    applyParams: 'rigs:apply-params',
+    lifecycle: 'rigs:lifecycle',
+    logs: 'rigs:logs',
+    updateConfig: 'rigs:update-config',
+    setRole: 'rigs:set-role',
+  },
 } as const

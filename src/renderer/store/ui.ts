@@ -90,7 +90,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
   setSidebarWidth: (width) => set({ sidebarWidth: clamp(width, 200, 340) }),
   setInspectorWidth: (width) => set({ inspectorWidth: clamp(width, 320, 720) }),
-  setSidebarTab: (sidebarTab) => set({ sidebarTab }),
+  setSidebarTab: (sidebarTab) => set({ sidebarTab, sidebarSearch: '' }),
   setInspectorTab: (inspectorTab) => set({ inspectorOpen: true, inspectorTab }),
   setSidebarSearch: (sidebarSearch) => set({ sidebarSearch }),
   setCommandOpen: (commandOpen) => set({ commandOpen }),

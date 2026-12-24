@@ -10,8 +10,14 @@ import type {
   CreateConversationInput,
   CreateMessageInput,
   CreateWorkspaceInput,
+  RoleBinding,
+  RoleName,
+  RigConfigPatch,
+  RigLifecycleAction,
+  RigRuntimeParams,
 } from '../shared/types'
 import type { Repositories } from './db/repositories'
+import type { RigManager } from './rigs/rigManager'
 import { ipcChannels } from './ipcChannels'
 import { getGitStatus } from './services/git'
 import { readWorkspacePreview, readWorkspaceTree } from './services/files'
@@ -20,9 +26,10 @@ export interface IpcContext {
   repositories: Repositories
   sessionId: string
   dbPath: string
+  rigManager?: RigManager
 }
 
-export function registerIpc({ repositories, sessionId, dbPath }: IpcContext): void {
+export function registerIpc({ repositories, sessionId, dbPath, rigManager }: IpcContext): void {
   ipcMain.handle(ipcChannels.workspaces.list, () => repositories.workspaces.list())
   ipcMain.handle(
     ipcChannels.workspaces.create,
@@ -112,6 +119,28 @@ export function registerIpc({ repositories, sessionId, dbPath }: IpcContext): vo
   ipcMain.handle(ipcChannels.window.close, (event) => {
     browserWindowFor(event)?.close()
   })
+
+  const rigs = (): RigManager => {
+    if (!rigManager) throw new Error('Rig manager is unavailable')
+    return rigManager
+  }
+
+  ipcMain.handle(ipcChannels.rigs.getSnapshot, () => rigs().getSnapshot())
+  ipcMain.handle(ipcChannels.rigs.listModels, (_event, rigId: string, forceRefresh?: boolean) =>
+    rigs().listModels(rigId, forceRefresh),
+  )
+  ipcMain.handle(ipcChannels.rigs.getParams, (_event, rigId: string) => rigs().getParams(rigId))
+  ipcMain.handle(ipcChannels.rigs.applyParams, (_event, rigId: string, params: RigRuntimeParams) =>
+    rigs().applyParams(rigId, params),
+  )
+  ipcMain.handle(ipcChannels.rigs.lifecycle, (_event, rigId: string, action: RigLifecycleAction) =>
+    rigs().lifecycle(rigId, action),
+  )
+  ipcMain.handle(ipcChannels.rigs.logs, (_event, rigId: string, lines?: number) => rigs().logs(rigId, lines))
+  ipcMain.handle(ipcChannels.rigs.updateConfig, (_event, patch: RigConfigPatch) => rigs().updateConfig(patch))
+  ipcMain.handle(ipcChannels.rigs.setRole, (_event, role: RoleName, binding: RoleBinding) =>
+    rigs().setRole(role, binding),
+  )
 
   ipcMain.handle(ipcChannels.app.sessionInfo, () => ({ sessionId, dbPath }))
 }

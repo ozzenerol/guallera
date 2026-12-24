@@ -5,6 +5,8 @@ import { ensureDefaultState } from './bootstrap'
 import { getDatabasePath, openDatabase } from './db/database'
 import { createRepositories } from './db/repositories'
 import { registerIpc } from './ipc'
+import { RigManager } from './rigs/rigManager'
+import { ipcChannels } from './ipcChannels'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 
@@ -12,8 +14,16 @@ const db = openDatabase()
 const repositories = createRepositories(db)
 const sessionId = randomUUID()
 const dbPath = getDatabasePath()
+const rigManager = new RigManager({
+  onSnapshot: (snapshot) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) window.webContents.send(ipcChannels.rigs.snapshot, snapshot)
+    }
+  },
+})
 
-registerIpc({ repositories, sessionId, dbPath })
+registerIpc({ repositories, sessionId, dbPath, rigManager })
+rigManager.start()
 ensureDefaultState(repositories)
 
 let mainWindow: BrowserWindow | null = null
@@ -41,6 +51,8 @@ function createWindow(): void {
   mainWindow = window
 
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.on('focus', () => rigManager.setFocused(true))
+  window.on('blur', () => rigManager.setFocused(false))
   window.once('ready-to-show', () => window.show())
   window.on('closed', () => {
     if (mainWindow === window) {
@@ -87,6 +99,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
+  rigManager.dispose()
   if (db.open) {
     db.close()
   }

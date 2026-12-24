@@ -1,0 +1,455 @@
+select {
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.status-warn { color: var(--status-warn); }
+.status-dot.status-warn { background: var(--status-warn); }
+.status-dot.status-err { background: var(--status-err); }
+
+.rigs-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rigs-heading > div {
+  min-width: 0;
+}
+
+.rigs-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  border-radius: 6px;
+  color: var(--text-muted);
+}
+
+.rigs-refresh:hover {
+  background: var(--bg-surface-3);
+  color: var(--text-primary);
+}
+
+.rigs-loading {
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+  gap: 12px;
+  color: var(--text-muted);
+}
+
+.rigs-loading button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+}
+
+.rig-card-live {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 0;
+}
+
+.rig-card-subtitle {
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.rig-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rig-card-actions button,
+.rig-secondary-action,
+.rig-apply-action,
+.endpoint-editor-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-surface-1);
+  color: var(--text-secondary);
+  font-size: 10px;
+  transition: border-color 120ms ease-out, background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.rig-card-actions button:hover:not(:disabled),
+.rig-secondary-action:hover:not(:disabled),
+.rig-apply-action:hover:not(:disabled),
+.endpoint-editor-actions button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-surface-3);
+  color: var(--text-primary);
+}
+
+.rig-card-actions .rig-icon-action {
+  width: 28px;
+  margin-left: auto;
+  padding: 0;
+}
+
+.rig-endpoint {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.rig-endpoint code {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.rig-role {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 0;
+  color: var(--accent);
+  font-size: 10px;
+}
+
+.rig-error {
+  padding: 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--diff-del-bg);
+  color: var(--status-err);
+  font-size: 10px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.rig-telemetry,
+.rig-connection,
+.rig-runtime,
+.role-matrix,
+.custom-endpoints {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.rig-section-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.telemetry-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.telemetry-meter-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.telemetry-number {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.telemetry-track {
+  display: block;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border-default);
+}
+
+.telemetry-track > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms ease-out;
+}
+
+.telemetry-track > span.is-warm { background: var(--status-warn); }
+.telemetry-track > span.is-high { background: var(--status-err); }
+
+.telemetry-detail {
+  color: var(--text-muted);
+  font-size: 9px;
+}
+
+.rig-rate-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.rig-rate-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-surface-1);
+}
+
+.rig-rate-grid span {
+  color: var(--text-muted);
+  font-size: 9px;
+  text-transform: uppercase;
+}
+
+.rig-rate-grid strong {
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.rig-meta-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rig-field {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.rig-field > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rig-field input,
+.rig-field select,
+.role-row-controls select,
+.endpoint-editor input,
+.endpoint-editor select {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  outline: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.rig-field input:focus,
+.rig-field select:focus,
+.role-row-controls select:focus,
+.endpoint-editor input:focus,
+.endpoint-editor select:focus {
+  border-color: var(--accent);
+}
+
+.rig-field input:disabled,
+.rig-field select:disabled,
+.role-row-controls select:disabled {
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+.rig-field-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.rig-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.rig-checkbox input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+}
+
+.rig-flag-note,
+.rig-empty-note,
+.rig-loading {
+  color: var(--text-muted);
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.rig-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rig-apply-action {
+  align-self: flex-start;
+  border-color: var(--border-strong);
+  color: var(--accent);
+}
+
+.rig-command-output {
+  max-height: 72px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  white-space: pre-wrap;
+}
+
+.role-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface-1);
+}
+
+.role-row-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.role-row-heading > span {
+  color: var(--text-primary);
+  font-size: 11px;
+}
+
+.role-row-heading small {
+  color: var(--text-muted);
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.role-row-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 4px;
+}
+
+.role-row-controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  color: var(--accent);
+  font-size: 9px;
+}
+
+.endpoint-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface-1);
+}
+
+.endpoint-editor-top,
+.endpoint-editor-row,
+.endpoint-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.endpoint-editor-top input {
+  flex: 1;
+}
+
+.endpoint-editor-top button,
+.endpoint-editor-actions button {
+  flex: none;
+}
+
+.endpoint-editor-top button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  color: var(--text-muted);
+}
+
+.endpoint-editor-row select {
+  flex: 0 0 92px;
+  width: 92px;
+}
+
+.endpoint-editor-row input {
+  flex: 1;
+}
+
+.endpoint-editor-actions {
+  justify-content: space-between;
+}
+
+@media (max-width: 420px) {
+  .role-row-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .role-row-controls button {
+    justify-self: start;
+  }
+}

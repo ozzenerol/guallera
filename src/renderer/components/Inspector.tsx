@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import {
   Copy,
-  Cpu,
   Download,
   FileDiff,
   FileText,
@@ -14,6 +13,7 @@ import { useUIStore } from '../store/ui'
 import { cn } from '../lib/utils'
 import { ResizeHandle } from './ResizeHandle'
 import { FilePreview } from './Inspector/FilePreview'
+import { RigsTab } from './Inspector/RigsTab'
 
 const tabs: Array<{ id: InspectorTab; label: string }> = [
   { id: 'changes', label: 'Changes' },
@@ -80,35 +80,6 @@ function ArtifactTab() {
         </>
       )}
     />
-  )
-}
-
-function RigsTab() {
-  const conversation = useDataStore((state) => state.conversations.find((item) => item.id === state.activeConversationId))
-  const modelId = useUIStore((state) => state.modelId)
-  return (
-    <div className="rigs-tab">
-      <div className="rigs-heading">
-        <Cpu size={18} strokeWidth={1.5} />
-        <div><strong>Rig controls</strong><span>Phase 2 connection pending</span></div>
-      </div>
-      <div className="rig-card">
-        <div className="rig-card-top"><span className="status-dot status-muted" /><strong>rig-basalt-01</strong><span>PC</span></div>
-        <div className="rig-role">Orchestrator</div>
-        <code>{modelId}</code>
-        <p>Local Basalt endpoint and telemetry will be managed here.</p>
-      </div>
-      <div className="rig-card">
-        <div className="rig-card-top"><span className="status-dot status-muted" /><strong>mac-splash-01</strong><span>Mac</span></div>
-        <div className="rig-role">Worker</div>
-        <code>Muse-Glimmer-1.5-30B Q8_0</code>
-        <p>Remote Splash endpoint and SSH controls will be managed here.</p>
-      </div>
-      <div className="rig-assignment-note">
-        <span>Current roles</span>
-        <code>{conversation?.orchestratorRig || 'rig-basalt-01'} / {conversation?.workerRig || 'mac-splash-01'}</code>
-      </div>
-    </div>
   )
 }
 

@@ -158,4 +158,135 @@ export interface GualleraAPI {
   app: {
     sessionInfo: () => Promise<SessionInfo>
   }
+  rigs: {
+    getSnapshot: () => Promise<RigSnapshot>
+    onSnapshot: (callback: (snapshot: RigSnapshot) => void) => () => void
+    listModels: (rigId: string, forceRefresh?: boolean) => Promise<RigModel[]>
+    getParams: (rigId: string) => Promise<RigRuntimeParams | null>
+    applyParams: (rigId: string, params: RigRuntimeParams) => Promise<string>
+    lifecycle: (rigId: string, action: RigLifecycleAction) => Promise<string>
+    logs: (rigId: string, lines?: number) => Promise<string[]>
+    updateConfig: (patch: RigConfigPatch) => Promise<RigConfig>
+    setRole: (role: RoleName, binding: RoleBinding) => Promise<RigConfig>
+  }
+}
+
+export type RigState =
+  | 'running'
+  | 'starting'
+  | 'stopping'
+  | 'restarting'
+  | 'stopped'
+  | 'error'
+  | 'unreachable'
+
+export type RoleName = 'orchestrator' | 'worker' | 'utility'
+export type RigLifecycleAction = 'start' | 'stop' | 'restart' | 'status'
+export type BasaltModelFamily = 'mistral5' | 'qwen4'
+export type KvCacheFormat = 'fp8' | 'int8' | 'nvfp4' | 'fp16' | 'k8v4' | 'k8v5'
+export type BasaltDrafter = 'off' | 'dflash2' | 'mtp'
+
+export interface BasaltRuntimeParams {
+  modelPath: string
+  contextLength: number
+  kvCacheFormat: KvCacheFormat
+  drafter: BasaltDrafter
+  pleIo: 'off' | 'ram'
+  routeTailSkip: string
+  vision?: 'dynamic' | 'off'
+}
+
+export interface MacSplashRuntimeParams {
+  model: string
+  contextLength: number
+  reasoningEffort: 'low' | 'medium' | 'high'
+  thinkingBudget: number
+  networkBind: 'lan' | 'local'
+  closeCompetingApps: boolean
+}
+
+export type RigRuntimeParams = BasaltRuntimeParams | MacSplashRuntimeParams
+
+export interface RigModel {
+  id: string
+  label: string
+  pathOrRepo: string
+  sizeHint: string
+  family?: BasaltModelFamily
+  opencodeRef?: string
+}
+
+export interface CustomEndpoint {
+  id: string
+  label: string
+  protocol: 'openai' | 'anthropic'
+  url: string
+}
+
+export interface RoleBinding {
+  rigId: string
+  modelId: string | null
+}
+
+export interface RigConfig {
+  pc: {
+    endpoint: string
+  }
+  mac: {
+    endpoint: string
+    sshTarget: string
+    sshKeyPath: string
+  }
+  endpoints: CustomEndpoint[]
+  roles: Record<RoleName, RoleBinding>
+}
+
+export interface RigConfigPatch {
+  pc?: Partial<RigConfig['pc']>
+  mac?: Partial<RigConfig['mac']>
+  endpoints?: CustomEndpoint[]
+  roles?: Partial<Record<RoleName, RoleBinding>>
+}
+
+export interface RigTelemetry {
+  rigId: string
+  displayName: string
+  subtitle: string
+  endpoint: string
+  state: RigState
+  phase: string | null
+  activeModel: string | null
+  activeModelId: string | null
+  contextSize: number
+  decodeTps: number
+  prefillTps: number
+  memoryUsedGb: number
+  memoryTotalGb: number
+  memoryLabel: string
+  systemRamUsedGb: number | null
+  systemRamTotalGb: number | null
+  gpuTempC: number | null
+  thermalLabel: string | null
+  gpuUtilPct: number | null
+  draftAcceptancePct: number | null
+  draftedTokensTotal: number | null
+  acceptedDraftTokensTotal: number | null
+  promptCacheHitPct: number | null
+  promptCacheReusedTokens: number | null
+  promptCacheTotalTokens: number | null
+  ttftMs: number | null
+  requestsCompleted: number | null
+  updatedAt: number
+  stale: boolean
+  error: string | null
+  dflashAcceptancePct?: number | null
+  dflashDraftedTotal?: number | null
+  dflashAcceptedTotal?: number | null
+  lastUpdatedMs?: number
+}
+
+export interface RigSnapshot {
+  config: RigConfig
+  rigs: RigTelemetry[]
+  updatedAt: number
 }

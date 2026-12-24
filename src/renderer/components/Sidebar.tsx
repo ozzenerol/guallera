@@ -285,7 +285,6 @@ export function Sidebar() {
               <button type="button" className="new-conversation" disabled={!activeWorkspaceId} onClick={() => void createConversation()}>
                 <Plus size={14} strokeWidth={1.75} />
                 <span>New conversation</span>
-                <kbd>Ctrl K</kbd>
               </button>
               {!activeWorkspaceId && (
                 <button type="button" className="workspace-empty-action" onClick={() => void createWorkspace()}>Choose a workspace</button>
@@ -365,7 +364,7 @@ export function Sidebar() {
               ) : activeWorkspaceId ? (
                 <div className="file-tree">
                   <div className="file-tree-root" title={workspace?.rootPath}>{workspace?.name || 'Workspace'}</div>
-                  <FileTreeBranch workspaceId={activeWorkspaceId} query={query} />
+                  <FileTreeBranch key={activeWorkspaceId} workspaceId={activeWorkspaceId} query={query} />
                 </div>
               ) : (
                 <div className="sidebar-empty"><Folder size={18} /><span>Select a workspace</span></div>

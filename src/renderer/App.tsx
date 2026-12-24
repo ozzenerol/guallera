@@ -8,13 +8,16 @@ import { TerminalDrawer } from './components/TerminalDrawer'
 import { StatusBar } from './components/StatusBar'
 import { CommandPalette } from './components/CommandPalette'
 import { useDataStore } from './store/data'
+import { useRigsStore } from './store/rigs'
 
 export default function App() {
   const initialize = useDataStore((state) => state.initialize)
+  const initializeRigs = useRigsStore((state) => state.initialize)
 
   useEffect(() => {
     void initialize()
-  }, [initialize])
+    void initializeRigs()
+  }, [initialize, initializeRigs])
 
   return (
     <div className="app-shell">

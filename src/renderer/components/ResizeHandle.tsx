@@ -30,12 +30,14 @@ export function ResizeHandle({ side, value, min, max, label, onChange }: ResizeH
     const stop = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
       document.body.style.userSelect = previousSelect
       cleanup.current = null
     }
     cleanup.current = stop
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
   }
 
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {

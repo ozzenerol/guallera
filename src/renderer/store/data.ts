@@ -285,7 +285,12 @@ export const useDataStore = create<DataState>((set, get) => ({
         rigId: options?.rigId ?? null,
       })
       if (get().activeConversationId === conversationId) {
-        set({ messages: [...get().messages, message] })
+        set({
+          messages: [...get().messages, message],
+          conversations: get().conversations.map((conversation) => conversation.id === conversationId
+            ? { ...conversation, updatedAt: message.createdAt }
+            : conversation),
+        })
       }
       return message
     } catch (error) {

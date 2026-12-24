@@ -5,7 +5,6 @@ import { CodeBlock } from '../CodeBlock'
 
 export function FilePreview() {
   const preview = useDataStore((state) => state.preview)
-  const previewPath = useDataStore((state) => state.previewPath)
   const previewLoading = useDataStore((state) => state.previewLoading)
 
   if (previewLoading) {
@@ -34,7 +33,6 @@ export function FilePreview() {
 
   return (
     <div className="file-preview" aria-readonly="true">
-      <div className="preview-path" title={preview.relativePath}>{preview.relativePath}</div>
       <CodeBlock
         code={preview.content}
         language={preview.language || fileLanguageFromPath(preview.relativePath)}

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type {
   Conversation,
   ConversationSettings,
@@ -10,6 +10,14 @@ import type {
   GitStatus,
   GualleraAPI,
   Message,
+  RoleBinding,
+  RoleName,
+  RigConfig,
+  RigConfigPatch,
+  RigLifecycleAction,
+  RigModel,
+  RigRuntimeParams,
+  RigSnapshot,
   SessionInfo,
   Workspace,
 } from '../shared/types'
@@ -65,6 +73,27 @@ const api: GualleraAPI = {
   },
   app: {
     sessionInfo: () => invoke<SessionInfo>(ipcChannels.app.sessionInfo),
+  },
+  rigs: {
+    getSnapshot: () => invoke<RigSnapshot>(ipcChannels.rigs.getSnapshot),
+    onSnapshot: (callback: (snapshot: RigSnapshot) => void) => {
+      const listener = (_event: IpcRendererEvent, snapshot: RigSnapshot) => callback(snapshot)
+      ipcRenderer.on(ipcChannels.rigs.snapshot, listener)
+      return () => {
+        ipcRenderer.removeListener(ipcChannels.rigs.snapshot, listener)
+      }
+    },
+    listModels: (rigId: string, forceRefresh?: boolean) =>
+      invoke<RigModel[]>(ipcChannels.rigs.listModels, rigId, forceRefresh),
+    getParams: (rigId: string) => invoke<RigRuntimeParams | null>(ipcChannels.rigs.getParams, rigId),
+    applyParams: (rigId: string, params: RigRuntimeParams) =>
+      invoke<string>(ipcChannels.rigs.applyParams, rigId, params),
+    lifecycle: (rigId: string, action: RigLifecycleAction) =>
+      invoke<string>(ipcChannels.rigs.lifecycle, rigId, action),
+    logs: (rigId: string, lines?: number) => invoke<string[]>(ipcChannels.rigs.logs, rigId, lines),
+    updateConfig: (patch: RigConfigPatch) => invoke<RigConfig>(ipcChannels.rigs.updateConfig, patch),
+    setRole: (role: RoleName, binding: RoleBinding) =>
+      invoke<RigConfig>(ipcChannels.rigs.setRole, role, binding),
   },
 }
 

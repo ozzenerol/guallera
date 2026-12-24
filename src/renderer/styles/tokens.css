@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./rigs.css";
 
 :root {
   /* Surfaces (stepped neutral dark — never pure #000) */
