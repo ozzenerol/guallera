@@ -1,5 +1,6 @@
 import type { Message, ToolCall } from '../../../shared/types'
 import { imageSource } from '../../lib/utils'
+import { useUIStore } from '../../store/ui'
 import { Markdown } from '../Markdown'
 import { ThoughtBlock } from './ThoughtBlock'
 import { ToolGroup } from './ToolGroup'
@@ -30,10 +31,14 @@ function timestamp(value: string): string {
 }
 
 export function MessageList({ messages }: { messages: Message[] }) {
+  const isSending = useUIStore((state) => state.isSending)
+  const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id
+
   return (
     <div className="message-list">
       {messages.map((message) => {
         const extended = message as TimelineMessage
+        const isActiveAssistant = isSending && message.id === lastAssistantId
         if (message.role === 'user') {
           return (
             <article className="message user-message" key={message.id}>
@@ -53,7 +58,13 @@ export function MessageList({ messages }: { messages: Message[] }) {
                 {message.rigId && <span>{message.rigId}</span>}
                 <time>{timestamp(message.createdAt)}</time>
               </div>
-              {message.thoughtText && <ThoughtBlock text={message.thoughtText} durationMs={extended.thoughtDurationMs} />}
+              {message.thoughtText && (
+                <ThoughtBlock
+                  text={message.thoughtText}
+                  durationMs={extended.thoughtDurationMs}
+                  isThinking={isActiveAssistant && !message.content.text}
+                />
+              )}
               {message.content.text && <Markdown content={message.content.text} />}
               {!message.content.text && !message.thoughtText && (!extended.toolCalls || extended.toolCalls.length === 0) && (
                 <div className="assistant-thinking">Thinking...</div>

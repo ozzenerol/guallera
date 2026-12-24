@@ -107,6 +107,7 @@ export interface UpdateMessageInput {
   cachedTokens?: number | null
   prefillTps?: number | null
   decodeTps?: number | null
+  ttftMs?: number | null
 }
 
 export interface CreateToolCallInput {

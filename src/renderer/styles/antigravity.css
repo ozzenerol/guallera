@@ -278,27 +278,37 @@
 }
 
 .status-bar {
-  height: 24px;
-  flex: 0 0 24px;
+  height: 26px;
+  flex: 0 0 26px;
   padding: 0 12px;
-  background: var(--bg-canvas);
+  background: var(--bg-surface-1);
   border-top: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .status-telemetry-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-family: var(--font-mono);
   font-size: 11px;
-  color: var(--text-muted);
-  padding: 1px 6px;
+  color: var(--text-secondary);
+  padding: 2px 8px;
   border-radius: 6px;
+}
+
+.status-rig-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.status-dot.status-warn {
+  background: var(--status-warn);
 }
 
 .status-telemetry-pill:hover {

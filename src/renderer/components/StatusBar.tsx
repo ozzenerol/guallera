@@ -3,13 +3,21 @@ import type { RigTelemetry } from '../../shared/types'
 import { useDataStore } from '../store/data'
 import { useRigsStore } from '../store/rigs'
 import { useUIStore } from '../store/ui'
+import { cn } from '../lib/utils'
+
+function rigDot(rig: RigTelemetry | undefined): string {
+  if (!rig) return 'status-muted'
+  if (rig.state === 'running') return 'status-ok'
+  if (rig.state === 'starting' || rig.state === 'restarting') return 'status-warn'
+  return 'status-muted'
+}
 
 function compactRig(label: string, rig: RigTelemetry | undefined): string {
-  if (!rig) return `${label} --`
-  if (rig.state === 'unreachable') return `${label} offline`
-  if (rig.state === 'stopped') return `${label} stopped`
-  const used = rig.memoryTotalGb > 0 ? `${rig.memoryUsedGb.toFixed(1)}G` : '--'
-  return `${label} ${used} · ${rig.decodeTps.toFixed(0)} t/s`
+  if (!rig) return `${label}: --`
+  if (rig.state === 'unreachable') return `${label}: offline`
+  if (rig.state === 'stopped') return `${label}: stopped`
+  const used = rig.memoryTotalGb > 0 ? `${rig.memoryUsedGb.toFixed(1)}/${rig.memoryTotalGb.toFixed(0)}G` : '--'
+  return `${label}: ${used} · ${rig.decodeTps.toFixed(1)} t/s`
 }
 
 export function StatusBar() {
@@ -23,8 +31,8 @@ export function StatusBar() {
     <footer className="status-bar">
       <div className="status-session">
         <span className="status-branch">
-          <GitBranch size={11} strokeWidth={1.75} />
-          {gitStatus?.branch || 'main'}
+          <GitBranch size={12} strokeWidth={1.75} />
+          <span>{gitStatus?.branch || 'main'}</span>
         </span>
       </div>
       <button
@@ -33,9 +41,15 @@ export function StatusBar() {
         onClick={() => openInspector('rigs')}
         title="Open Rig Manager"
       >
-        <span>{compactRig('PC', pc)}</span>
+        <span className="status-rig-item">
+          <span className={cn('status-dot', rigDot(pc))} />
+          <span>{compactRig('PC', pc)}</span>
+        </span>
         <span className="status-sep">·</span>
-        <span>{compactRig('Mac', mac)}</span>
+        <span className="status-rig-item">
+          <span className={cn('status-dot', rigDot(mac))} />
+          <span>{compactRig('Mac', mac)}</span>
+        </span>
       </button>
     </footer>
   )
