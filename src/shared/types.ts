@@ -161,6 +161,36 @@ export interface AgentStartResult {
   assistantMessage: Message
 }
 
+export interface SubagentInfo {
+  callId: string
+  targetRig: string
+  role: string
+  state: 'running' | 'done' | 'error'
+  summary: string
+}
+
+export interface SlashCommandEntry {
+  name: string
+  command: string
+  description: string
+  content: string
+  source: 'builtin' | 'custom'
+}
+
+export interface CompactResult {
+  conversationId: string
+  compactedCount: number
+  summary: string
+  message: Message
+}
+
+export interface TerminalSession {
+  id: string
+  title: string
+  cwd: string
+  pid: number
+}
+
 export interface AgentEvent {
   type:
     | 'turn:started'
@@ -168,10 +198,12 @@ export interface AgentEvent {
     | 'message:updated'
     | 'tool:updated'
     | 'tool:output'
+    | 'subagent:updated'
     | 'changes:updated'
     | 'plan:updated'
     | 'approval:requested'
     | 'approval:resolved'
+    | 'conversation:compacted'
     | 'turn:completed'
     | 'turn:error'
   conversationId: string
@@ -181,6 +213,7 @@ export interface AgentEvent {
   assistantMessage?: Message
   message?: Message
   toolCall?: ToolCall
+  subagent?: SubagentInfo
   approval?: ToolApproval
   approvalId?: string
   decision?: ApprovalDecision
@@ -253,6 +286,8 @@ export interface GualleraAPI {
   agent: {
     start: (input: AgentStartInput) => Promise<AgentStartResult>
     stop: (conversationId?: string) => Promise<void>
+    compact: (conversationId: string) => Promise<CompactResult>
+    listCommands: () => Promise<SlashCommandEntry[]>
     respondApproval: (input: {
       approvalId: string
       decision: ApprovalDecision
@@ -262,6 +297,19 @@ export interface GualleraAPI {
     revertFile: (input: { conversationId: string; snapshotId: string }) => Promise<SnapshotChange[]>
     revertTurn: (input: { conversationId: string; turnIndex: number }) => Promise<SnapshotChange[]>
     onEvent: (callback: (event: AgentEvent) => void) => () => void
+  }
+  artifacts: {
+    list: (conversationId: string) => Promise<Artifact[]>
+    create: (input: { conversationId: string; title: string; kind: string; content: string }) => Promise<Artifact>
+    exportFile: (input: { title: string; content: string }) => Promise<string | null>
+  }
+  terminal: {
+    create: (input?: { cwd?: string; cols?: number; rows?: number }) => Promise<TerminalSession>
+    write: (id: string, data: string) => Promise<void>
+    resize: (id: string, cols: number, rows: number) => Promise<void>
+    close: (id: string) => Promise<void>
+    onData: (callback: (payload: { id: string; data: string }) => void) => () => void
+    onExit: (callback: (payload: { id: string; exitCode: number }) => void) => () => void
   }
 }
 

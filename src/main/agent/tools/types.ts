@@ -31,6 +31,13 @@ export interface ToolProcessInfo {
   aborted: boolean
 }
 
+export interface SubagentRequest {
+  role: string
+  targetRig?: string
+  prompt: string
+  readOnly?: boolean
+}
+
 export interface ToolContextBase {
   conversationId: string
   turnIndex: number
@@ -40,6 +47,7 @@ export interface ToolContextBase {
   onOutput?: (chunk: ToolOutputChunk) => void | Promise<void>
   onProcessRegistered?: (process: ToolProcessInfo) => void | Promise<void>
   onProcessExited?: (process: ToolProcessInfo) => void | Promise<void>
+  onSubagent?: (request: SubagentRequest) => Promise<ToolResult>
 }
 
 /**
@@ -71,6 +79,7 @@ export type ToolName =
   | 'git_status'
   | 'git_diff'
   | 'update_plan'
+  | 'spawn_subagent'
 
 export interface ToolJsonSchema {
   type?: 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean' | 'null'

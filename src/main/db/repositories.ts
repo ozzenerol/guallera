@@ -463,6 +463,23 @@ export class MessageRepository {
       .map(mapMessage)
   }
 
+  compactBefore(conversationId: string, keepFromTurnIndex: number, summaryText: string): Message {
+    return this.db.transaction((): Message => {
+      this.db
+        .prepare<[string, number]>(
+          'DELETE FROM messages WHERE conversation_id = ? AND turn_index < ?',
+        )
+        .run(conversationId, keepFromTurnIndex)
+      const turnIndex = Math.max(0, keepFromTurnIndex - 1)
+      return this.create({
+        conversationId,
+        turnIndex,
+        role: 'system',
+        content: { text: summaryText, images: [] },
+      })
+    })()
+  }
+
   get(id: string): Message | undefined {
     const row = this.db.prepare<[string], MessageRow>('SELECT * FROM messages WHERE id = ?').get(id)
     return row ? mapMessage(row) : undefined

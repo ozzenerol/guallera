@@ -20,10 +20,13 @@ import type {
 } from '../shared/types'
 import type { Repositories } from './db/repositories'
 import type { AgentLoop } from './agent/loop'
+import { listCustomCommands } from './agent/commands'
 import type { RigManager } from './rigs/rigManager'
+import type { PtyManager } from './terminal/ptyManager'
 import { ipcChannels } from './ipcChannels'
 import { getGitStatus } from './services/git'
 import { readWorkspacePreview, readWorkspaceTree } from './services/files'
+import { writeFile } from 'node:fs/promises'
 
 export interface IpcContext {
   repositories: Repositories
@@ -31,9 +34,10 @@ export interface IpcContext {
   dbPath: string
   rigManager?: RigManager
   agent?: AgentLoop
+  ptyManager?: PtyManager
 }
 
-export function registerIpc({ repositories, sessionId, dbPath, rigManager, agent }: IpcContext): void {
+export function registerIpc({ repositories, sessionId, dbPath, rigManager, agent, ptyManager }: IpcContext): void {
   ipcMain.handle(ipcChannels.workspaces.list, () => repositories.workspaces.list())
   ipcMain.handle(
     ipcChannels.workspaces.create,
@@ -105,6 +109,8 @@ export function registerIpc({ repositories, sessionId, dbPath, rigManager, agent
   }
   ipcMain.handle(ipcChannels.agent.start, (_event, input: AgentStartInput) => agentLoop().start(input))
   ipcMain.handle(ipcChannels.agent.stop, (_event, conversationId?: string) => agentLoop().stop(conversationId))
+  ipcMain.handle(ipcChannels.agent.compact, (_event, conversationId: string) => agentLoop().compact(conversationId))
+  ipcMain.handle(ipcChannels.agent.listCommands, () => listCustomCommands())
   ipcMain.handle(
     ipcChannels.agent.respondApproval,
     (_event, input: { approvalId: string; decision: ApprovalDecision; note?: string }) => {
@@ -180,6 +186,49 @@ export function registerIpc({ repositories, sessionId, dbPath, rigManager, agent
   )
 
   ipcMain.handle(ipcChannels.app.sessionInfo, () => ({ sessionId, dbPath }))
+
+  ipcMain.handle(ipcChannels.artifacts.list, (_event, conversationId: string) =>
+    repositories.artifacts.listForConversation(conversationId),
+  )
+  ipcMain.handle(
+    ipcChannels.artifacts.create,
+    (_event, input: { conversationId: string; title: string; kind: string; content: string }) =>
+      repositories.artifacts.create(input),
+  )
+  ipcMain.handle(
+    ipcChannels.artifacts.exportFile,
+    async (event, input: { title: string; content: string }) => {
+      const window = browserWindowFor(event)
+      const saveOpts = {
+        defaultPath: input.title || 'artifact.md',
+        buttonLabel: 'Export',
+      }
+      const res = window
+        ? await dialog.showSaveDialog(window, saveOpts)
+        : await dialog.showSaveDialog(saveOpts)
+      if (res.canceled || !res.filePath) return null
+      await writeFile(res.filePath, input.content, 'utf8')
+      return res.filePath
+    },
+  )
+
+  const pty = (): PtyManager => {
+    if (!ptyManager) throw new Error('Terminal manager is unavailable')
+    return ptyManager
+  }
+  ipcMain.handle(
+    ipcChannels.terminal.create,
+    (_event, input?: { cwd?: string; cols?: number; rows?: number }) => pty().create(input),
+  )
+  ipcMain.handle(ipcChannels.terminal.write, (_event, id: string, data: string) => {
+    pty().write(id, data)
+  })
+  ipcMain.handle(ipcChannels.terminal.resize, (_event, id: string, cols: number, rows: number) => {
+    pty().resize(id, cols, rows)
+  })
+  ipcMain.handle(ipcChannels.terminal.close, (_event, id: string) => {
+    pty().close(id)
+  })
 }
 
 function browserWindowFor(event: IpcMainInvokeEvent): BrowserWindow | null {

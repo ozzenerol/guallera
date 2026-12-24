@@ -162,6 +162,25 @@ function handleEvent(event: AgentEvent): void {
     case 'tool:output':
       updateToolCall(event)
       break
+    case 'changes:updated':
+      void useAgentStore.getState().loadChanges(event.conversationId)
+      break
+    case 'subagent:updated':
+      if (event.messageId && event.subagent) {
+        const subagent = event.subagent
+        updateMessage(event.messageId, (message) => {
+          const existing = (message as { subagents?: Array<typeof subagent> }).subagents ?? []
+          const idx = existing.findIndex((item) => item.callId === subagent.callId)
+          const next = idx >= 0
+            ? existing.map((item, i) => (i === idx ? subagent : item))
+            : [...existing, subagent]
+          return { ...message, subagents: next }
+        })
+      }
+      break
+    case 'conversation:compacted':
+      void refreshConversation(event.conversationId)
+      break
     case 'plan:updated':
       if (event.messageId && event.steps) {
         updateMessage(event.messageId, (message) => ({ ...message, steps: event.steps }))

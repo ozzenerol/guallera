@@ -82,6 +82,8 @@ const api: GualleraAPI = {
   agent: {
     start: (input: AgentStartInput) => invoke<AgentStartResult>(ipcChannels.agent.start, input),
     stop: (conversationId?: string) => invoke<void>(ipcChannels.agent.stop, conversationId),
+    compact: (conversationId: string) => invoke(ipcChannels.agent.compact, conversationId),
+    listCommands: () => invoke(ipcChannels.agent.listCommands),
     respondApproval: (input: { approvalId: string; decision: ApprovalDecision; note?: string }) =>
       invoke<void>(ipcChannels.agent.respondApproval, input),
     changes: (conversationId: string) => invoke<SnapshotChange[]>(ipcChannels.agent.changes, conversationId),
@@ -95,6 +97,31 @@ const api: GualleraAPI = {
       return () => {
         ipcRenderer.removeListener(ipcChannels.agent.event, listener)
       }
+    },
+  },
+  artifacts: {
+    list: (conversationId: string) => invoke(ipcChannels.artifacts.list, conversationId),
+    create: (input: { conversationId: string; title: string; kind: string; content: string }) =>
+      invoke(ipcChannels.artifacts.create, input),
+    exportFile: (input: { title: string; content: string }) =>
+      invoke(ipcChannels.artifacts.exportFile, input),
+  },
+  terminal: {
+    create: (input?: { cwd?: string; cols?: number; rows?: number }) =>
+      invoke(ipcChannels.terminal.create, input),
+    write: (id: string, data: string) => invoke<void>(ipcChannels.terminal.write, id, data),
+    resize: (id: string, cols: number, rows: number) =>
+      invoke<void>(ipcChannels.terminal.resize, id, cols, rows),
+    close: (id: string) => invoke<void>(ipcChannels.terminal.close, id),
+    onData: (callback: (payload: { id: string; data: string }) => void) => {
+      const listener = (_event: IpcRendererEvent, payload: { id: string; data: string }) => callback(payload)
+      ipcRenderer.on(ipcChannels.terminal.data, listener)
+      return () => ipcRenderer.removeListener(ipcChannels.terminal.data, listener)
+    },
+    onExit: (callback: (payload: { id: string; exitCode: number }) => void) => {
+      const listener = (_event: IpcRendererEvent, payload: { id: string; exitCode: number }) => callback(payload)
+      ipcRenderer.on(ipcChannels.terminal.exit, listener)
+      return () => ipcRenderer.removeListener(ipcChannels.terminal.exit, listener)
     },
   },
   rigs: {

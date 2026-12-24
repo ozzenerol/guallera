@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import type { PermissionMode } from '../../shared/types'
+import { getApi } from '../lib/api'
 import { useDataStore } from '../store/data'
 import { useAgentStore } from '../store/agent'
 import { useUIStore } from '../store/ui'
@@ -27,10 +28,10 @@ const permissionOptions: Array<{ value: PermissionMode; label: string; descripti
   { value: 'full-auto', label: 'Full auto', description: 'Approve workspace tools' },
 ]
 
-const slashCommands = [
-  { command: '/compact', label: 'Compact conversation', description: 'Summarize older context (Phase 4)' },
-  { command: '/new', label: 'New conversation', description: 'Start a fresh local chat' },
-  { command: '/help', label: 'Help', description: 'Show available commands' },
+const builtinCommands = [
+  { command: '/compact', label: 'Compact conversation', description: 'Summarize older turns into a handoff', content: '' },
+  { command: '/new', label: 'New conversation', description: 'Start a fresh local chat', content: '' },
+  { command: '/help', label: 'Help', description: 'Show available commands', content: '' },
 ]
 
 function attachmentId(): string {
@@ -51,6 +52,7 @@ function readImage(file: File): Promise<ImageAttachment> {
 export function Composer() {
   const [text, setText] = useState('')
   const [slashOpen, setSlashOpen] = useState(false)
+  const [customCommands, setCustomCommands] = useState<Array<{ command: string; label: string; description: string; content: string }>>([])
   const [modelOpen, setModelOpen] = useState(false)
   const [permissionOpen, setPermissionOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -60,6 +62,7 @@ export function Composer() {
   const activeWorkspaceId = useDataStore((state) => state.activeWorkspaceId)
   const createConversation = useDataStore((state) => state.createConversation)
   const updateSettings = useDataStore((state) => state.updateSettings)
+  const selectConversation = useDataStore((state) => state.selectConversation)
   const persistMessage = useDataStore((state) => state.sendMessage)
   const modelId = useUIStore((state) => state.modelId)
   const setModelId = useUIStore((state) => state.setModelId)
@@ -85,7 +88,20 @@ export function Composer() {
     textarea.style.height = `${Math.min(textarea.scrollHeight, 200)}px`
   }, [text])
 
-  const filteredCommands = slashCommands.filter((item) => item.command.includes(text.slice(1).toLowerCase()))
+  useEffect(() => {
+    void getApi()?.agent.listCommands().then((items) => {
+      if (!items) return
+      setCustomCommands(items.map((item) => ({
+        command: item.command,
+        label: item.name,
+        description: item.description,
+        content: item.content,
+      })))
+    }).catch(() => undefined)
+  }, [])
+
+  const allCommands = [...builtinCommands, ...customCommands]
+  const filteredCommands = allCommands.filter((item) => item.command.includes(text.slice(1).toLowerCase()))
   const estimatedContext = Math.min(contextLimit, contextTokens + Math.ceil(text.length / 4))
   const contextRatio = clamp(estimatedContext / contextLimit, 0, 1)
   const contextClass = contextRatio > 0.9 ? 'is-high' : contextRatio > 0.75 ? 'is-warm' : ''
@@ -97,11 +113,38 @@ export function Composer() {
     setPermissionOpen(false)
   }
 
+  const runCompact = async () => {
+    if (!activeConversation) return
+    setSending(true)
+    setText('')
+    try {
+      await getApi()?.agent.compact(activeConversation.id)
+      await selectConversation(activeConversation.id)
+    } finally {
+      setSending(false)
+    }
+  }
+
   const chooseCommand = (command: string) => {
     setSlashOpen(false)
     if (command === '/new') {
       setText('')
       void createConversation()
+      return
+    }
+    if (command === '/compact') {
+      void runCompact()
+      return
+    }
+    if (command === '/help') {
+      setText(allCommands.map((item) => `${item.command} — ${item.description}`).join('\n'))
+      textareaRef.current?.focus()
+      return
+    }
+    const custom = customCommands.find((item) => item.command === command)
+    if (custom) {
+      setText(custom.content)
+      textareaRef.current?.focus()
       return
     }
     setText(`${command} `)
@@ -147,6 +190,15 @@ export function Composer() {
     }
     const contentText = text.trim()
     if (!contentText && attachments.length === 0) return
+    if (contentText === '/compact') {
+      await runCompact()
+      return
+    }
+    if (contentText === '/new') {
+      setText('')
+      await createConversation()
+      return
+    }
     setSending(true)
     setSlashOpen(false)
     setModelOpen(false)

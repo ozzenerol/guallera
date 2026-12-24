@@ -6,6 +6,7 @@ import type {
   AgentStartInput,
   AgentStartResult,
   ApprovalDecision,
+  CompactResult,
   Conversation,
   Message,
   PlanStep,
@@ -198,6 +199,75 @@ export class AgentLoop {
     ).revertTurn(conversationId, turnIndex)
   }
 
+  async compact(conversationId: string): Promise<CompactResult> {
+    const conversation = this.repositories.conversations.getOrThrow(conversationId)
+    const allMessages = this.repositories.messages.list(conversationId)
+    if (allMessages.length <= 4) {
+      const existing = allMessages[0] ?? this.repositories.messages.create({
+        conversationId,
+        turnIndex: 0,
+        role: 'system',
+        content: { text: 'Nothing older to compact.', images: [] },
+      })
+      return {
+        conversationId,
+        compactedCount: 0,
+        summary: existing.content.text,
+        message: existing,
+      }
+    }
+    const keepCount = 4
+    const cutoff = allMessages[allMessages.length - keepCount]!
+    const toCompact = allMessages.filter((msg) => msg.turnIndex < cutoff.turnIndex)
+    if (toCompact.length === 0) {
+      const existing = this.repositories.messages.create({
+        conversationId,
+        turnIndex: Math.max(0, cutoff.turnIndex - 1),
+        role: 'system',
+        content: { text: 'Conversation already compact.', images: [] },
+      })
+      return { conversationId, compactedCount: 0, summary: existing.content.text, message: existing }
+    }
+    const transcript = toCompact
+      .map((msg) => `[${msg.role} turn=${msg.turnIndex}]\n${msg.content.text.slice(0, 2000)}`)
+      .join('\n\n')
+    const controller = new AbortController()
+    let target: LLMTarget
+    try {
+      target = await this.llm.resolveTarget('utility', controller.signal)
+    } catch {
+      target = await this.llm.resolveTarget('orchestrator', controller.signal, {
+        rigId: conversation.orchestratorRig,
+        modelId: null,
+      })
+    }
+    const response = await this.llm.stream({
+      target,
+      signal: controller.signal,
+      messages: [
+        {
+          role: 'system',
+          content: 'Summarize the prior conversation into a concise, factual engineering handoff preserving decisions, modified file paths, open errors, and active plan steps.',
+        },
+        { role: 'user', content: transcript },
+      ],
+    })
+    const summaryText = `[Compacted context summary — ${toCompact.length} earlier messages]\n\n${response.content.trim()}`
+    const summaryMessage = this.repositories.messages.compactBefore(conversationId, cutoff.turnIndex, summaryText)
+    this.emit({
+      type: 'conversation:compacted',
+      conversationId,
+      turnIndex: summaryMessage.turnIndex,
+      message: summaryMessage,
+    })
+    return {
+      conversationId,
+      compactedCount: toCompact.length,
+      summary: summaryText,
+      message: summaryMessage,
+    }
+  }
+
   dispose(): void {
     this.stop()
     this.active.clear()
@@ -294,6 +364,10 @@ export class AgentLoop {
       messages.push(assistantCall)
       if (response.toolCalls.length === 0) {
         await turn.snapshots.refreshAfter(turn.conversation.id, turn.turnIndex)
+        this.emitChanges(turn)
+        if (usage.promptTokens != null && turn.target.contextSize > 0 && usage.promptTokens >= turn.target.contextSize * 0.8) {
+          void this.compact(turn.conversation.id).catch(() => undefined)
+        }
         this.finish(turn, null)
         return
       }
@@ -355,6 +429,7 @@ export class AgentLoop {
               steps: steps as PlanStep[],
             })
           },
+          onSubagent: (request) => this.runSubagent(turn, assistant!.id, callId, request),
           onOutput: (chunk) => {
             if (chunk.stream === 'stdout') liveOutput.stdout += chunk.data
             else liveOutput.stderr += chunk.data
@@ -395,6 +470,7 @@ export class AgentLoop {
         })
         this.emitTool(turn, assistant.id, completed)
         await turn.snapshots.refreshAfter(turn.conversation.id, turn.turnIndex)
+        this.emitChanges(turn)
         messages.push(toolToChat(callId, result))
       }
     }
@@ -449,6 +525,117 @@ export class AgentLoop {
     })
   }
 
+  private emitChanges(turn: ActiveTurn): void {
+    this.emit({
+      type: 'changes:updated',
+      conversationId: turn.conversation.id,
+      turnIndex: turn.turnIndex,
+    })
+  }
+
+  private async runSubagent(
+    turn: ActiveTurn,
+    messageId: string,
+    callId: string,
+    request: { role: string; targetRig?: string; prompt: string; readOnly?: boolean },
+  ): Promise<ToolResult> {
+    const snapshot = await this.rigManager.getSnapshot()
+    const workerBinding = resolveRoleBinding(snapshot.config, 'worker', snapshot.rigs)
+    const targetRig = request.targetRig || turn.conversation.workerRig || workerBinding.rigId
+    const emitSub = (state: 'running' | 'done' | 'error', summary: string) => {
+      this.emit({
+        type: 'subagent:updated',
+        conversationId: turn.conversation.id,
+        turnIndex: turn.turnIndex,
+        messageId,
+        subagent: {
+          callId,
+          targetRig,
+          role: request.role,
+          state,
+          summary,
+        },
+      })
+    }
+    emitSub('running', `Running on ${targetRig}...`)
+    try {
+      const target = await this.llm.resolveTarget('worker', turn.controller.signal, {
+        rigId: targetRig,
+        modelId: targetRig === workerBinding.rigId ? workerBinding.modelId : null,
+      })
+      const readOnlyNames = new Set(['read_file', 'glob', 'grep', 'git_status', 'git_diff'])
+      const childTools = turn.registry.definitions
+        .filter((def) => def.name !== 'spawn_subagent' && (!request.readOnly || readOnlyNames.has(def.name)))
+        .map((def) => ({
+          name: def.name,
+          description: def.description,
+          input_schema: def.inputSchema as Record<string, unknown>,
+        }))
+      const messages: ChatMessage[] = [
+        {
+          role: 'system',
+          content: [
+            `You are a scoped subagent (${request.role}) working inside ${turn.workspace.rootPath}.`,
+            request.readOnly ? 'Read-only mode: do not modify files.' : 'Complete the delegated task accurately and report concrete results.',
+          ].join(' '),
+        },
+        { role: 'user', content: request.prompt },
+      ]
+      let finalText = ''
+      for (let round = 0; round < 8; round += 1) {
+        turn.controller.signal.throwIfAborted()
+        const response = await this.llm.stream({
+          messages,
+          target,
+          signal: turn.controller.signal,
+          tools: childTools,
+          toolChoice: 'auto',
+        })
+        finalText = response.content
+        messages.push({
+          role: 'assistant',
+          content: response.content,
+          thoughtText: response.thought || null,
+          toolCalls: response.toolCalls,
+        })
+        if (response.toolCalls.length === 0) break
+        for (const [index, call] of response.toolCalls.entries()) {
+          turn.controller.signal.throwIfAborted()
+          const subCallId = call.callId || call.id || `sub_${round}_${index}`
+          const name = call.name || 'unknown'
+          const args = call.args !== undefined ? call.args : parseRawArguments(call.arguments ?? call.function?.arguments)
+          if (request.readOnly && !readOnlyNames.has(name)) {
+            messages.push(toolToChat(subCallId, { content: 'Blocked: subagent is read-only', success: false }))
+            continue
+          }
+          const result = await turn.registry.execute(name, args, {
+            workspace: turn.workspace,
+            conversationId: turn.conversation.id,
+            turnIndex: turn.turnIndex,
+            signal: turn.controller.signal,
+            onSnapshot: (path) => turn.snapshots.capture(turn.conversation.id, turn.turnIndex, path).then(() => undefined),
+          })
+          messages.push(toolToChat(subCallId, result))
+        }
+      }
+      const summary = finalText.trim() || 'Subagent completed with empty output.'
+      emitSub('done', summary)
+      return {
+        content: summary,
+        success: true,
+        data: { targetRig, role: request.role, model: target.model },
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      emitSub('error', msg)
+      return {
+        content: `Subagent (${targetRig}) failed: ${msg}`,
+        success: false,
+        error: msg,
+      }
+    }
+  }
+
   private finish(turn: ActiveTurn, error: unknown): void {
     if (turn.finished) return
     turn.finished = true
@@ -456,7 +643,9 @@ export class AgentLoop {
     const message = error == null
       ? null
       : error instanceof Error ? error.message : String(error)
-    void turn.snapshots.refreshAfter(turn.conversation.id, turn.turnIndex).catch(() => undefined)
+    void turn.snapshots.refreshAfter(turn.conversation.id, turn.turnIndex)
+      .then(() => this.emitChanges(turn))
+      .catch(() => undefined)
     this.emit({
       type: 'turn:completed',
       conversationId: turn.conversation.id,

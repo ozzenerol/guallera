@@ -55,3 +55,17 @@ Each phase is scoped as a self-contained deliverable for NemoChonk. Do not start
 - Integrate `TerminalDrawer` (`@xterm/xterm` + `node-pty`) matched to `--bg-canvas`, plus `ArtifactTab` Markdown/Mermaid rendering.
 
 **Acceptance:** Orchestrator on `rig-basalt-01` can delegate a coding subtask to `mac-splash-01`, receive its result, review diffs, attach screenshots, compact long sessions, and run manual shell commands in the embedded terminal.
+
+---
+
+## Phase 5: True Google Antigravity UI Redesign
+**Goal:** Replace the dense `llm-deck`-like table/box chrome with a 100% faithful Google Antigravity desktop aesthetic.
+
+- **Airy, modern layout & spacing:** Remove cramped 1px grid/box clutter; use Antigravity's clean slate-dark surfaces (`#13151A` sidebar, `#0F1115` canvas, `#1B1E26` floating cards/composer), generous padding, and soft `12px–16px` radii.
+- **Minimal Titlebar & StatusBar:** Strip `llm-deck`-style telemetry clutter out of the top/bottom chrome; keep only a clean workspace/branch pill, a single compact rig status pill, and pane toggles. Move detailed rig stats strictly inside the `Rigs` panel.
+- **Antigravity Timeline & Composer:**
+  - Clean rounded user message bubble, flat high-readability assistant prose (`14.5px`, `1.65` line-height), sleek `Thought for Xs` pill, Antigravity-style `Steps` checklist card, and grouped tool-call accordions.
+  - Modern floating `16px`-radius Composer with clean model/mode chips, attachment thumbnails, slash popover, and subtle send/stop button.
+- **Clean Sidebar & Inspector:** Borderless pill-based `Chats` / `Files` sidebar, and a clean slide-over right Inspector (`Changes` / `Artifact` / `Preview` / `Rigs`).
+
+**Acceptance:** Visual inspection in Electron clearly reads as Google Antigravity rather than `llm-deck`, with `npm run typecheck && npm run build` passing cleanly.

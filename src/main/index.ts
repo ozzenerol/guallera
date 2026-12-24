@@ -7,6 +7,7 @@ import { getDatabasePath, openDatabase } from './db/database'
 import { createRepositories } from './db/repositories'
 import { registerIpc } from './ipc'
 import { RigManager } from './rigs/rigManager'
+import { PtyManager } from './terminal/ptyManager'
 import { ipcChannels } from './ipcChannels'
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
@@ -33,7 +34,20 @@ const agentLoop = new AgentLoop({
   },
 })
 
-registerIpc({ repositories, sessionId, dbPath, rigManager, agent: agentLoop })
+const ptyManager = new PtyManager({
+  onData: (id, data) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) window.webContents.send(ipcChannels.terminal.data, { id, data })
+    }
+  },
+  onExit: (id, exitCode) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) window.webContents.send(ipcChannels.terminal.exit, { id, exitCode })
+    }
+  },
+})
+
+registerIpc({ repositories, sessionId, dbPath, rigManager, agent: agentLoop, ptyManager })
 rigManager.start()
 ensureDefaultState(repositories)
 
@@ -110,6 +124,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
+  ptyManager.disposeAll()
   agentLoop.dispose()
   rigManager.dispose()
   if (db.open) {

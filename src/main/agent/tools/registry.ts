@@ -136,6 +136,16 @@ export const TOOL_DEFINITIONS = [
       },
     }, ['steps']),
   },
+  {
+    name: 'spawn_subagent',
+    description: 'Delegate a scoped subtask to a child agent on the worker or specified rig.',
+    inputSchema: objectSchema({
+      role: { type: 'string', minLength: 1, maxLength: 120 },
+      target_rig: { type: 'string', minLength: 1, maxLength: 120 },
+      prompt: { type: 'string', minLength: 1 },
+      read_only: { type: 'boolean', default: false },
+    }, ['role', 'prompt']),
+  },
 ] as const satisfies readonly ToolDefinition[]
 
 export interface PlanData {
@@ -189,6 +199,9 @@ export class ToolRegistry {
         case 'update_plan':
           result = await updatePlanTool(normalized, context)
           break
+        case 'spawn_subagent':
+          result = await spawnSubagentTool(normalized, context)
+          break
       }
       return result as ToolResult<T>
     } catch (error) {
@@ -237,6 +250,22 @@ export async function updatePlanTool(
     ? 'Plan cleared'
     : steps.map((step, index) => `${index + 1}. [${step.status}] ${step.title}`).join('\n')
   return { content, success: true, data }
+}
+
+async function spawnSubagentTool(
+  args: Record<string, unknown>,
+  context: ToolContext,
+): Promise<ToolResult> {
+  if (!context.onSubagent) {
+    return failureResult('Subagent execution is not available in this context')
+  }
+  const role = requiredString(args, 'role')
+  const prompt = requiredString(args, 'prompt')
+  const targetRig = typeof args.target_rig === 'string' && args.target_rig.trim()
+    ? args.target_rig.trim()
+    : undefined
+  const readOnly = args.read_only === true
+  return context.onSubagent({ role, targetRig, prompt, readOnly })
 }
 
 function normalizeArgs(args: unknown, name: string): Record<string, unknown> {
