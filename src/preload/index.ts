@@ -1,5 +1,9 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type {
+  AgentEvent,
+  AgentStartInput,
+  AgentStartResult,
+  ApprovalDecision,
   Conversation,
   ConversationSettings,
   CreateConversationInput,
@@ -19,6 +23,7 @@ import type {
   RigRuntimeParams,
   RigSnapshot,
   SessionInfo,
+  SnapshotChange,
   Workspace,
 } from '../shared/types'
 import { ipcChannels } from '../main/ipcChannels'
@@ -73,6 +78,24 @@ const api: GualleraAPI = {
   },
   app: {
     sessionInfo: () => invoke<SessionInfo>(ipcChannels.app.sessionInfo),
+  },
+  agent: {
+    start: (input: AgentStartInput) => invoke<AgentStartResult>(ipcChannels.agent.start, input),
+    stop: (conversationId?: string) => invoke<void>(ipcChannels.agent.stop, conversationId),
+    respondApproval: (input: { approvalId: string; decision: ApprovalDecision; note?: string }) =>
+      invoke<void>(ipcChannels.agent.respondApproval, input),
+    changes: (conversationId: string) => invoke<SnapshotChange[]>(ipcChannels.agent.changes, conversationId),
+    revertFile: (input: { conversationId: string; snapshotId: string }) =>
+      invoke<SnapshotChange[]>(ipcChannels.agent.revertFile, input),
+    revertTurn: (input: { conversationId: string; turnIndex: number }) =>
+      invoke<SnapshotChange[]>(ipcChannels.agent.revertTurn, input),
+    onEvent: (callback: (event: AgentEvent) => void) => {
+      const listener = (_event: IpcRendererEvent, agentEvent: AgentEvent) => callback(agentEvent)
+      ipcRenderer.on(ipcChannels.agent.event, listener)
+      return () => {
+        ipcRenderer.removeListener(ipcChannels.agent.event, listener)
+      }
+    },
   },
   rigs: {
     getSnapshot: () => invoke<RigSnapshot>(ipcChannels.rigs.getSnapshot),

@@ -9,15 +9,18 @@ import { StatusBar } from './components/StatusBar'
 import { CommandPalette } from './components/CommandPalette'
 import { useDataStore } from './store/data'
 import { useRigsStore } from './store/rigs'
+import { useAgentStore } from './store/agent'
 
 export default function App() {
   const initialize = useDataStore((state) => state.initialize)
   const initializeRigs = useRigsStore((state) => state.initialize)
+  const initializeAgent = useAgentStore((state) => state.initialize)
 
   useEffect(() => {
     void initialize()
     void initializeRigs()
-  }, [initialize, initializeRigs])
+    initializeAgent()
+  }, [initialize, initializeRigs, initializeAgent])
 
   return (
     <div className="app-shell">

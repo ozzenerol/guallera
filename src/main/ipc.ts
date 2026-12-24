@@ -6,6 +6,8 @@ import {
   type OpenDialogOptions,
 } from 'electron'
 import type {
+  AgentStartInput,
+  ApprovalDecision,
   ConversationSettings,
   CreateConversationInput,
   CreateMessageInput,
@@ -17,6 +19,7 @@ import type {
   RigRuntimeParams,
 } from '../shared/types'
 import type { Repositories } from './db/repositories'
+import type { AgentLoop } from './agent/loop'
 import type { RigManager } from './rigs/rigManager'
 import { ipcChannels } from './ipcChannels'
 import { getGitStatus } from './services/git'
@@ -27,9 +30,10 @@ export interface IpcContext {
   sessionId: string
   dbPath: string
   rigManager?: RigManager
+  agent?: AgentLoop
 }
 
-export function registerIpc({ repositories, sessionId, dbPath, rigManager }: IpcContext): void {
+export function registerIpc({ repositories, sessionId, dbPath, rigManager, agent }: IpcContext): void {
   ipcMain.handle(ipcChannels.workspaces.list, () => repositories.workspaces.list())
   ipcMain.handle(
     ipcChannels.workspaces.create,
@@ -79,11 +83,44 @@ export function registerIpc({ repositories, sessionId, dbPath, rigManager }: Ipc
   )
 
   ipcMain.handle(ipcChannels.messages.list, (_event, conversationId: string) =>
-    repositories.messages.list(conversationId),
+    repositories.messages.list(conversationId).map((message) => {
+      const toolCalls = repositories.toolCalls.listForMessage(message.id)
+      const planCall = [...toolCalls].reverse().find((call) => call.name === 'update_plan')
+      const result = planCall?.result as { data?: { steps?: Array<{ title: string; status: string }> } } | null
+      return {
+        ...message,
+        toolCalls,
+        ...(result?.data?.steps ? { steps: result.data.steps } : {}),
+      }
+    }),
   )
   ipcMain.handle(
     ipcChannels.messages.create,
     (_event, input: CreateMessageInput) => repositories.messages.create(input),
+  )
+
+  const agentLoop = (): AgentLoop => {
+    if (!agent) throw new Error('Agent loop is unavailable')
+    return agent
+  }
+  ipcMain.handle(ipcChannels.agent.start, (_event, input: AgentStartInput) => agentLoop().start(input))
+  ipcMain.handle(ipcChannels.agent.stop, (_event, conversationId?: string) => agentLoop().stop(conversationId))
+  ipcMain.handle(
+    ipcChannels.agent.respondApproval,
+    (_event, input: { approvalId: string; decision: ApprovalDecision; note?: string }) => {
+      agentLoop().respondApproval(input.approvalId, input.decision, input.note)
+    },
+  )
+  ipcMain.handle(ipcChannels.agent.changes, (_event, conversationId: string) => agentLoop().changes(conversationId))
+  ipcMain.handle(
+    ipcChannels.agent.revertFile,
+    (_event, input: { conversationId: string; snapshotId: string }) =>
+      agentLoop().revertFile(input.conversationId, input.snapshotId),
+  )
+  ipcMain.handle(
+    ipcChannels.agent.revertTurn,
+    (_event, input: { conversationId: string; turnIndex: number }) =>
+      agentLoop().revertTurn(input.conversationId, input.turnIndex),
   )
 
   ipcMain.handle(ipcChannels.files.readTree, (_event, workspaceId: string, relativePath?: string) => {

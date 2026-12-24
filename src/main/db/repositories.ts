@@ -96,6 +96,18 @@ export interface FileSnapshot {
   createdAt: string
 }
 
+export interface UpdateMessageInput {
+  content?: MessageContent
+  thoughtText?: string | null
+  modelId?: string | null
+  rigId?: string | null
+  promptTokens?: number | null
+  completionTokens?: number | null
+  cachedTokens?: number | null
+  prefillTps?: number | null
+  decodeTps?: number | null
+}
+
 export interface CreateToolCallInput {
   messageId: string
   callId: string
@@ -103,6 +115,12 @@ export interface CreateToolCallInput {
   args: unknown
   result?: unknown
   status: string
+  durationMs?: number | null
+}
+
+export interface UpdateToolCallInput {
+  result?: unknown
+  status?: string
   durationMs?: number | null
 }
 
@@ -524,6 +542,57 @@ export class MessageRepository {
     })()
   }
 
+  update(id: string, input: UpdateMessageInput): Message {
+    const current = this.get(id)
+    if (!current) throw new Error(`Message not found: ${id}`)
+    const content = input.content === undefined ? current.content : normalizeMessageContent(input.content)
+    const updated: Message = {
+      ...current,
+      content,
+      thoughtText: input.thoughtText === undefined ? current.thoughtText : input.thoughtText,
+      modelId: input.modelId === undefined ? current.modelId : input.modelId,
+      rigId: input.rigId === undefined ? current.rigId : input.rigId,
+      promptTokens: input.promptTokens === undefined ? current.promptTokens : input.promptTokens,
+      completionTokens: input.completionTokens === undefined ? current.completionTokens : input.completionTokens,
+      cachedTokens: input.cachedTokens === undefined ? current.cachedTokens : input.cachedTokens,
+      prefillTps: input.prefillTps === undefined ? current.prefillTps : input.prefillTps,
+      decodeTps: input.decodeTps === undefined ? current.decodeTps : input.decodeTps,
+    }
+    this.db
+      .prepare<
+        [
+          string,
+          string | null,
+          string | null,
+          string | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          string,
+        ],
+        MessageRow
+      >(
+        `UPDATE messages SET content_json = ?, thought_text = ?, model_id = ?, rig_id = ?,
+          prompt_tokens = ?, completion_tokens = ?, cached_tokens = ?, prefill_tps = ?, decode_tps = ?
+         WHERE id = ?`,
+      )
+      .run(
+        JSON.stringify(updated.content),
+        updated.thoughtText,
+        updated.modelId,
+        updated.rigId,
+        updated.promptTokens,
+        updated.completionTokens,
+        updated.cachedTokens,
+        updated.prefillTps,
+        updated.decodeTps,
+        id,
+      )
+    return updated
+  }
+
   private nextTurnIndex(conversationId: string): number {
     const row = this.db
       .prepare<[string], { next_turn: number }>(
@@ -580,6 +649,25 @@ export class ToolCallRepository {
       )
     return toolCall
   }
+
+  get(id: string): ToolCall | undefined {
+    const row = this.db.prepare<[string], ToolCallRow>('SELECT * FROM tool_calls WHERE id = ?').get(id)
+    return row ? mapToolCall(row) : undefined
+  }
+
+  update(id: string, input: UpdateToolCallInput): ToolCall {
+    const current = this.get(id)
+    if (!current) throw new Error(`Tool call not found: ${id}`)
+    const result = input.result === undefined ? current.result : input.result
+    const status = input.status === undefined ? current.status : required(input.status, 'Tool call status')
+    const durationMs = input.durationMs === undefined ? current.durationMs : input.durationMs
+    this.db
+      .prepare<[string | null, string, number | null, string], ToolCallRow>(
+        'UPDATE tool_calls SET result_json = ?, status = ?, duration_ms = ? WHERE id = ?',
+      )
+      .run(result === null ? null : serializeJson(result), status, durationMs, id)
+    return { ...current, result, status, durationMs }
+  }
 }
 
 export class FileSnapshotRepository {
@@ -594,6 +682,31 @@ export class FileSnapshotRepository {
       )
       .all(conversationId, turnIndex)
       .map(mapFileSnapshot)
+  }
+
+  listForConversation(conversationId: string): FileSnapshot[] {
+    return this.db
+      .prepare<[string], FileSnapshotRow>(
+        `SELECT * FROM file_snapshots
+         WHERE conversation_id = ?
+         ORDER BY turn_index ASC, file_path ASC, created_at ASC, rowid ASC`,
+      )
+      .all(conversationId)
+      .map(mapFileSnapshot)
+  }
+
+  get(id: string): FileSnapshot | undefined {
+    const row = this.db.prepare<[string], FileSnapshotRow>('SELECT * FROM file_snapshots WHERE id = ?').get(id)
+    return row ? mapFileSnapshot(row) : undefined
+  }
+
+  updateAfter(id: string, afterContent: Buffer | string | null): FileSnapshot {
+    const current = this.get(id)
+    if (!current) throw new Error(`File snapshot not found: ${id}`)
+    this.db.prepare<[Buffer | string | null, string]>(
+      'UPDATE file_snapshots SET after_content = ? WHERE id = ?',
+    ).run(afterContent, id)
+    return { ...current, afterContent }
   }
 
   create(input: CreateFileSnapshotInput): FileSnapshot {

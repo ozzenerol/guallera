@@ -15,4 +15,6 @@ export type {
   FileSnapshot,
   Repositories,
   UpdateArtifactInput,
+  UpdateMessageInput,
+  UpdateToolCallInput,
 } from './repositories'

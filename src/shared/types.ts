@@ -26,6 +26,11 @@ export interface MessageContent {
   images: string[]
 }
 
+export interface PlanStep {
+  title: string
+  status: 'pending' | 'active' | 'done' | 'error' | 'running' | string
+}
+
 export interface Message {
   id: string
   conversationId: string
@@ -41,6 +46,9 @@ export interface Message {
   prefillTps: number | null
   decodeTps: number | null
   createdAt: string
+  toolCalls?: ToolCall[]
+  thoughtDurationMs?: number
+  steps?: PlanStep[]
 }
 
 export interface CreateMessageInput {
@@ -100,6 +108,20 @@ export interface CreateConversationInput {
   title?: string
 }
 
+export type ApprovalDecision = 'approved' | 'approved-session' | 'rejected'
+
+export interface ToolApproval {
+  id: string
+  conversationId: string
+  turnIndex: number
+  toolCallId: string
+  name: string
+  args: unknown
+  preview: string
+  status: 'pending' | ApprovalDecision
+  note?: string | null
+}
+
 export interface ToolCall {
   id: string
   messageId: string
@@ -110,6 +132,65 @@ export interface ToolCall {
   status: string
   durationMs: number | null
   createdAt: string
+  approval?: ToolApproval
+}
+
+export interface SnapshotChange {
+  id: string
+  conversationId: string
+  turnIndex: number
+  filePath: string
+  existedBefore: boolean
+  changed: boolean
+  beforeContent: string | null
+  afterContent: string | null
+  encoding: 'utf8' | 'base64'
+  createdAt: string
+}
+
+export interface AgentStartInput {
+  conversationId: string
+  userMessageId: string
+}
+
+export interface AgentStartResult {
+  conversationId: string
+  turnIndex: number
+  conversation: Conversation
+  userMessage: Message
+  assistantMessage: Message
+}
+
+export interface AgentEvent {
+  type:
+    | 'turn:started'
+    | 'message:delta'
+    | 'message:updated'
+    | 'tool:updated'
+    | 'tool:output'
+    | 'changes:updated'
+    | 'plan:updated'
+    | 'approval:requested'
+    | 'approval:resolved'
+    | 'turn:completed'
+    | 'turn:error'
+  conversationId: string
+  turnIndex: number
+  messageId?: string
+  userMessage?: Message
+  assistantMessage?: Message
+  message?: Message
+  toolCall?: ToolCall
+  approval?: ToolApproval
+  approvalId?: string
+  decision?: ApprovalDecision
+  note?: string | null
+  steps?: PlanStep[]
+  delta?: string
+  kind?: 'thought' | 'content'
+  elapsedMs?: number
+  status?: 'done' | 'stopped' | 'error'
+  error?: string
 }
 
 export interface Artifact {
@@ -168,6 +249,19 @@ export interface GualleraAPI {
     logs: (rigId: string, lines?: number) => Promise<string[]>
     updateConfig: (patch: RigConfigPatch) => Promise<RigConfig>
     setRole: (role: RoleName, binding: RoleBinding) => Promise<RigConfig>
+  }
+  agent: {
+    start: (input: AgentStartInput) => Promise<AgentStartResult>
+    stop: (conversationId?: string) => Promise<void>
+    respondApproval: (input: {
+      approvalId: string
+      decision: ApprovalDecision
+      note?: string
+    }) => Promise<void>
+    changes: (conversationId: string) => Promise<SnapshotChange[]>
+    revertFile: (input: { conversationId: string; snapshotId: string }) => Promise<SnapshotChange[]>
+    revertTurn: (input: { conversationId: string; turnIndex: number }) => Promise<SnapshotChange[]>
+    onEvent: (callback: (event: AgentEvent) => void) => () => void
   }
 }
 

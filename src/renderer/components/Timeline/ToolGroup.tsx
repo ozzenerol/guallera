@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, FileDiff, FileSearch, Terminal, Wrench } fro
 import type { ToolCall } from '../../../shared/types'
 import { useUIStore } from '../../store/ui'
 import { cn } from '../../lib/utils'
+import { ApprovalCard } from './ApprovalCard'
 
 function summary(call: ToolCall): string {
   const args = call.args && typeof call.args === 'object' ? call.args as Record<string, unknown> : {}
@@ -46,6 +47,7 @@ export function ToolGroup({ calls }: { calls: ToolCall[] }) {
               {call.durationMs != null && <span className="tool-duration">{(call.durationMs / 1000).toFixed(1)}s</span>}
               <span className={cn('tool-status', call.status)}>{call.status}</span>
             </button>
+            {call.approval && <ApprovalCard approval={call.approval} />}
             {isOpen && (
               <div className="tool-details">
                 <div className="tool-detail-actions">

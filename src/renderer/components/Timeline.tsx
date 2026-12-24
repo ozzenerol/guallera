@@ -16,7 +16,7 @@ export function Timeline() {
   useEffect(() => {
     const element = scrollRef.current
     if (element) element.scrollTop = element.scrollHeight
-  }, [activeConversationId, messages.length])
+  }, [activeConversationId, messages])
 
   const latestSteps = [...messages].reverse().find((message) => {
     return (message as TimelineMessage & { steps?: StepInfo[] }).steps?.length

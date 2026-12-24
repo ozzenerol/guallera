@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import type { PermissionMode } from '../../shared/types'
 import { useDataStore } from '../store/data'
+import { useAgentStore } from '../store/agent'
 import { useUIStore } from '../store/ui'
 import type { ImageAttachment } from '../store/ui'
 import { clamp, cn, formatTokenCount } from '../lib/utils'
@@ -74,6 +75,8 @@ export function Composer() {
   const removeAttachment = useUIStore((state) => state.removeAttachment)
   const isSending = useUIStore((state) => state.isSending)
   const setSending = useUIStore((state) => state.setSending)
+  const startAgent = useAgentStore((state) => state.start)
+  const stopAgent = useAgentStore((state) => state.stop)
 
   useEffect(() => {
     const textarea = textareaRef.current
@@ -138,6 +141,7 @@ export function Composer() {
 
   const send = async () => {
     if (isSending) {
+      await stopAgent()
       setSending(false)
       return
     }
@@ -161,12 +165,18 @@ export function Composer() {
       modelId,
       rigId: conversation?.orchestratorRig || 'rig-basalt-01',
     })
-    if (created) {
-      setText('')
-      setAttachments([])
-      setContextTokens(estimatedContext)
+    if (!created) {
+      setSending(false)
+      return
     }
-    setSending(false)
+    setText('')
+    setAttachments([])
+    setContextTokens(estimatedContext)
+    const started = await startAgent({
+      conversationId: created.conversationId,
+      userMessageId: created.id,
+    })
+    if (!started) setSending(false)
   }
 
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {

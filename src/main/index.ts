@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
 import { ensureDefaultState } from './bootstrap'
+import { AgentLoop } from './agent/loop'
 import { getDatabasePath, openDatabase } from './db/database'
 import { createRepositories } from './db/repositories'
 import { registerIpc } from './ipc'
@@ -22,7 +23,17 @@ const rigManager = new RigManager({
   },
 })
 
-registerIpc({ repositories, sessionId, dbPath, rigManager })
+const agentLoop = new AgentLoop({
+  repositories,
+  rigManager,
+  onEvent: (event) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) window.webContents.send(ipcChannels.agent.event, event)
+    }
+  },
+})
+
+registerIpc({ repositories, sessionId, dbPath, rigManager, agent: agentLoop })
 rigManager.start()
 ensureDefaultState(repositories)
 
@@ -99,6 +110,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
+  agentLoop.dispose()
   rigManager.dispose()
   if (db.open) {
     db.close()

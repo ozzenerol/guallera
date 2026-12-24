@@ -34,6 +34,15 @@ export const ipcChannels = {
   app: {
     sessionInfo: 'app:session-info',
   },
+  agent: {
+    event: 'agent:event',
+    start: 'agent:start',
+    stop: 'agent:stop',
+    respondApproval: 'agent:respond-approval',
+    changes: 'agent:changes',
+    revertFile: 'agent:revert-file',
+    revertTurn: 'agent:revert-turn',
+  },
   rigs: {
     snapshot: 'rigs:snapshot',
     getSnapshot: 'rigs:get-snapshot',
