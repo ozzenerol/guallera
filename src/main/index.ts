@@ -62,7 +62,8 @@ function createWindow(): void {
     show: false,
     frame: false,
     title: 'Guallera',
-    backgroundColor: '#0E1013',
+    icon: join(__dirname, '../../build/icon.png'),
+    backgroundColor: '#0F1115',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

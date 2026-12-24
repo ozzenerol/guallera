@@ -49,6 +49,7 @@ interface MessageRow {
   cached_tokens: number | null
   prefill_tps: number | null
   decode_tps: number | null
+  ttft_ms: number | null
   created_at: string
 }
 
