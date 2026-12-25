@@ -1,11 +1,20 @@
 import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
+
+// Ensure GUI-launched macOS/Linux Electron inherits Homebrew and user-local binaries.
+if (process.platform !== 'win32') {
+  const extra = ['/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local', 'bin')]
+  const existing = (process.env.PATH ?? '').split(':').filter(Boolean)
+  process.env.PATH = [...extra, ...existing].filter((entry, idx, arr) => arr.indexOf(entry) === idx).join(':')
+}
 import { ensureDefaultState } from './bootstrap'
 import { AgentLoop } from './agent/loop'
 import { getDatabasePath, openDatabase } from './db/database'
 import { createRepositories } from './db/repositories'
 import { registerIpc } from './ipc'
+import { McpManager } from './mcp/mcpManager'
 import { RigManager } from './rigs/rigManager'
 import { PtyManager } from './terminal/ptyManager'
 import { ipcChannels } from './ipcChannels'
@@ -29,9 +38,14 @@ const rigManager = new RigManager({
   },
 })
 
+const mcpManager = new McpManager({
+  onChange: () => agentLoop.invalidatePrefixes(),
+})
+
 const agentLoop = new AgentLoop({
   repositories,
   rigManager,
+  mcpManager,
   onEvent: (event) => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) window.webContents.send(ipcChannels.agent.event, event)
@@ -52,8 +66,11 @@ const ptyManager = new PtyManager({
   },
 })
 
-registerIpc({ repositories, sessionId, dbPath, rigManager, agent: agentLoop, ptyManager })
+registerIpc({ repositories, sessionId, dbPath, rigManager, mcpManager, agent: agentLoop, ptyManager })
 rigManager.start()
+void mcpManager.start().catch((error: unknown) => {
+  console.error('Failed to start MCP servers', error)
+})
 ensureDefaultState(repositories)
 
 let mainWindow: BrowserWindow | null = null
@@ -68,7 +85,7 @@ function createWindow(): void {
     frame: false,
     title: 'Guallera',
     icon: join(__dirname, '../../build/icon.png'),
-    backgroundColor: '#0F1115',
+    backgroundColor: '#181818',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -111,6 +128,9 @@ async function loadRenderer(window: BrowserWindow): Promise<void> {
 
 app.whenReady()
   .then(() => {
+    if (process.platform === 'darwin') {
+      app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
+    }
     createWindow()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
@@ -132,6 +152,7 @@ app.on('window-all-closed', () => {
 app.on('will-quit', () => {
   ptyManager.disposeAll()
   agentLoop.dispose()
+  mcpManager.dispose()
   rigManager.dispose()
   if (db.open) {
     db.close()

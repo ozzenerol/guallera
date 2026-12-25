@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, Download, FileText } from 'lucide-react'
+import { Check, Copy, Download, FileText, X } from 'lucide-react'
 import type { Artifact } from '../../shared/types'
 import { getApi } from '../lib/api'
 import { useDataStore } from '../store/data'
+import { useAgentStore } from '../store/agent'
 import type { InspectorTab } from '../store/ui'
 import { useUIStore } from '../store/ui'
 import { cn } from '../lib/utils'
@@ -109,22 +110,40 @@ export function Inspector() {
   const inspectorTab = useUIStore((state) => state.inspectorTab)
   const setInspectorWidth = useUIStore((state) => state.setInspectorWidth)
   const setInspectorTab = useUIStore((state) => state.setInspectorTab)
+  const setInspectorOpen = useUIStore((state) => state.setInspectorOpen)
+  const changesCount = useAgentStore((state) => state.changes.filter((c) => c.changed).length)
 
   return (
     <aside className={cn('inspector', !inspectorOpen && 'is-collapsed')} style={{ width: inspectorOpen ? inspectorWidth : 0 }}>
       {inspectorOpen && (
         <>
           <div className="inspector-tabs" role="tablist" aria-label="Inspector view">
-            {tabs.map((tab) => (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={inspectorTab === tab.id}
-                className={cn(inspectorTab === tab.id && 'is-active')}
-                key={tab.id}
-                onClick={() => setInspectorTab(tab.id)}
-              >{tab.label}</button>
-            ))}
+            <div className="inspector-tab-group">
+              {tabs.map((tab) => (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={inspectorTab === tab.id}
+                  className={cn(inspectorTab === tab.id && 'is-active')}
+                  key={tab.id}
+                  onClick={() => setInspectorTab(tab.id)}
+                >
+                  <span>{tab.label}</span>
+                  {tab.id === 'changes' && changesCount > 0 && (
+                    <span className="inspector-tab-badge">{changesCount}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="inspector-close-btn"
+              title="Close inspector (Ctrl+.)"
+              aria-label="Close inspector"
+              onClick={() => setInspectorOpen(false)}
+            >
+              <X size={14} strokeWidth={1.75} />
+            </button>
           </div>
           <div className="inspector-content">
             {inspectorTab === 'changes' && <ChangesTab />}

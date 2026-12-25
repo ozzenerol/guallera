@@ -50,6 +50,7 @@ interface MessageRow {
   prefill_tps: number | null
   decode_tps: number | null
   ttft_ms: number | null
+  error_text: string | null
   created_at: string
 }
 
@@ -108,6 +109,7 @@ export interface UpdateMessageInput {
   prefillTps?: number | null
   decodeTps?: number | null
   ttftMs?: number | null
+  error?: string | null
 }
 
 export interface CreateToolCallInput {
@@ -217,6 +219,7 @@ function mapMessage(row: MessageRow): Message {
     cachedTokens: row.cached_tokens,
     prefillTps: row.prefill_tps,
     decodeTps: row.decode_tps,
+    error: row.error_text ?? null,
     createdAt: row.created_at,
   }
 }
@@ -351,9 +354,9 @@ export class ConversationRepository {
       title: input.title?.trim() || 'New conversation',
       pinned: false,
       archived: false,
-      orchestratorRig: 'rig-basalt-01',
-      workerRig: 'mac-splash-01',
-      permissionMode: 'ask',
+      orchestratorRig: input.orchestratorRig?.trim() || 'rig-basalt-01',
+      workerRig: input.workerRig?.trim() || 'mac-splash-01',
+      permissionMode: input.permissionMode || 'ask',
       createdAt: timestamp,
       updatedAt: timestamp,
     }
@@ -412,6 +415,17 @@ export class ConversationRepository {
       workerRig: settings.workerRig ?? current.workerRig,
       permissionMode: settings.permissionMode ?? current.permissionMode,
     })
+    return this.getOrThrow(id)
+  }
+
+  setWorkspace(id: string, workspaceId: string): Conversation {
+    this.getOrThrow(id)
+    const timestamp = now()
+    this.db
+      .prepare<[string, string, string]>(
+        'UPDATE conversations SET workspace_id = ?, updated_at = ? WHERE id = ?',
+      )
+      .run(workspaceId, timestamp, id)
     return this.getOrThrow(id)
   }
 
@@ -576,6 +590,7 @@ export class MessageRepository {
       cachedTokens: input.cachedTokens === undefined ? current.cachedTokens : input.cachedTokens,
       prefillTps: input.prefillTps === undefined ? current.prefillTps : input.prefillTps,
       decodeTps: input.decodeTps === undefined ? current.decodeTps : input.decodeTps,
+      error: input.error === undefined ? (current.error ?? null) : input.error,
     }
     this.db
       .prepare<
@@ -589,12 +604,14 @@ export class MessageRepository {
           number | null,
           number | null,
           number | null,
+          string | null,
           string,
         ],
         MessageRow
       >(
         `UPDATE messages SET content_json = ?, thought_text = ?, model_id = ?, rig_id = ?,
-          prompt_tokens = ?, completion_tokens = ?, cached_tokens = ?, prefill_tps = ?, decode_tps = ?
+          prompt_tokens = ?, completion_tokens = ?, cached_tokens = ?, prefill_tps = ?, decode_tps = ?,
+          error_text = ?
          WHERE id = ?`,
       )
       .run(
@@ -607,6 +624,7 @@ export class MessageRepository {
         updated.cachedTokens,
         updated.prefillTps,
         updated.decodeTps,
+        updated.error ?? null,
         id,
       )
     return updated

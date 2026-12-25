@@ -12,6 +12,66 @@ import type { FilePreview, FileTreeEntry, Workspace } from '../../shared/types'
 
 export const MAX_PREVIEW_BYTES = 256 * 1024
 const IGNORED_DIRECTORIES = new Set(['.git', 'node_modules'])
+const SEARCH_IGNORED_DIRECTORIES = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'out',
+  'build',
+  'target',
+  '.venv',
+  '__pycache__',
+  '.next',
+])
+
+export function searchWorkspaceFiles(workspace: Workspace, query = '', limit = 16): string[] {
+  const root = workspaceRoot(workspace.rootPath)
+  const q = query.trim().toLowerCase()
+  const matches: Array<{ path: string; score: number }> = []
+  let scanned = 0
+  const MAX_SCAN = 2500
+
+  const walk = (dir: string, relDir: string, depth: number): void => {
+    if (depth > 6 || scanned >= MAX_SCAN) return
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (scanned >= MAX_SCAN) break
+      if (entry.name.startsWith('.') && entry.name !== '.env.example' && entry.name !== '.gitignore') continue
+      if (entry.isDirectory()) {
+        if (SEARCH_IGNORED_DIRECTORIES.has(entry.name)) continue
+        const nextRel = relDir ? `${relDir}/${entry.name}` : entry.name
+        walk(join(dir, entry.name), nextRel, depth + 1)
+      } else if (entry.isFile()) {
+        scanned += 1
+        const relPath = relDir ? `${relDir}/${entry.name}` : entry.name
+        const lowerPath = relPath.toLowerCase()
+        const lowerName = entry.name.toLowerCase()
+        if (!q) {
+          matches.push({ path: relPath, score: depth })
+        } else if (lowerName === q) {
+          matches.push({ path: relPath, score: 0 })
+        } else if (lowerName.startsWith(q)) {
+          matches.push({ path: relPath, score: 1 + depth * 0.1 })
+        } else if (lowerName.includes(q)) {
+          matches.push({ path: relPath, score: 2 + depth * 0.1 })
+        } else if (lowerPath.includes(q)) {
+          matches.push({ path: relPath, score: 3 + depth * 0.1 })
+        }
+      }
+    }
+  }
+
+  walk(root, '', 0)
+  return matches
+    .sort((a, b) => a.score - b.score || a.path.length - b.path.length || a.path.localeCompare(b.path))
+    .slice(0, limit)
+    .map((m) => m.path)
+}
 
 const BINARY_EXTENSIONS = new Set([
   '.avi',

@@ -21,11 +21,12 @@ import type {
 import type { Repositories } from './db/repositories'
 import type { AgentLoop } from './agent/loop'
 import { listCustomCommands } from './agent/commands'
+import type { McpManager } from './mcp/mcpManager'
 import type { RigManager } from './rigs/rigManager'
 import type { PtyManager } from './terminal/ptyManager'
 import { ipcChannels } from './ipcChannels'
 import { getGitStatus } from './services/git'
-import { readWorkspacePreview, readWorkspaceTree } from './services/files'
+import { readWorkspacePreview, readWorkspaceTree, searchWorkspaceFiles } from './services/files'
 import { writeFile } from 'node:fs/promises'
 
 export interface IpcContext {
@@ -33,11 +34,12 @@ export interface IpcContext {
   sessionId: string
   dbPath: string
   rigManager?: RigManager
+  mcpManager?: McpManager
   agent?: AgentLoop
   ptyManager?: PtyManager
 }
 
-export function registerIpc({ repositories, sessionId, dbPath, rigManager, agent, ptyManager }: IpcContext): void {
+export function registerIpc({ repositories, sessionId, dbPath, rigManager, mcpManager, agent, ptyManager }: IpcContext): void {
   ipcMain.handle(ipcChannels.workspaces.list, () => repositories.workspaces.list())
   ipcMain.handle(
     ipcChannels.workspaces.create,
@@ -140,6 +142,13 @@ export function registerIpc({ repositories, sessionId, dbPath, rigManager, agent
       return readWorkspacePreview(workspace, relativePath)
     },
   )
+  ipcMain.handle(
+    ipcChannels.files.search,
+    (_event, workspaceId: string, query?: string, limit?: number) => {
+      const workspace = repositories.workspaces.getOrThrow(workspaceId)
+      return searchWorkspaceFiles(workspace, query ?? '', limit ?? 16)
+    },
+  )
   ipcMain.handle(ipcChannels.git.status, async (_event, workspaceId: string) => {
     const workspace = repositories.workspaces.getOrThrow(workspaceId)
     return getGitStatus(workspace)
@@ -228,6 +237,21 @@ export function registerIpc({ repositories, sessionId, dbPath, rigManager, agent
   })
   ipcMain.handle(ipcChannels.terminal.close, (_event, id: string) => {
     pty().close(id)
+  })
+
+  ipcMain.handle(ipcChannels.mcp.list, async () => {
+    if (!mcpManager) return []
+    await mcpManager.start()
+    return mcpManager.listServers()
+  })
+  ipcMain.handle(ipcChannels.mcp.toggle, async (_event, serverId: string, enabled: boolean) => {
+    if (!mcpManager) return []
+    return mcpManager.toggleServer(serverId, enabled)
+  })
+  ipcMain.handle(ipcChannels.mcp.reload, async () => {
+    if (!mcpManager) return []
+    await mcpManager.reload()
+    return mcpManager.listServers()
   })
 }
 

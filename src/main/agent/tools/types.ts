@@ -48,6 +48,8 @@ export interface ToolContextBase {
   onProcessRegistered?: (process: ToolProcessInfo) => void | Promise<void>
   onProcessExited?: (process: ToolProcessInfo) => void | Promise<void>
   onSubagent?: (request: SubagentRequest) => Promise<ToolResult>
+  onCreateWorkspace?: (input: { name: string; path?: string }) => Promise<ToolResult>
+  onWebSearch?: (input: { query: string; categories?: string; time_range?: string; max_results?: number }) => Promise<ToolResult>
 }
 
 /**
@@ -80,6 +82,8 @@ export type ToolName =
   | 'git_diff'
   | 'update_plan'
   | 'spawn_subagent'
+  | 'create_workspace'
+  | 'web_search'
 
 export interface ToolJsonSchema {
   type?: 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean' | 'null'

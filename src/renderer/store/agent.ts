@@ -87,6 +87,7 @@ function upsertMessage(message: Message): void {
       toolCalls: message.toolCalls ?? previous?.toolCalls,
       steps: message.steps ?? previous?.steps,
       thoughtDurationMs: message.thoughtDurationMs ?? previous?.thoughtDurationMs,
+      error: message.error !== undefined ? message.error : previous?.error,
     }
     return {
       messages: sortedMessages([
@@ -155,6 +156,26 @@ async function refreshConversation(conversationId: string): Promise<void> {
 function handleEvent(event: AgentEvent): void {
   const data = useDataStore.getState()
   const ui = useUIStore.getState()
+  if (event.type === 'workspace:created' && event.workspace) {
+    const created = event.workspace
+    useDataStore.setState((state) => ({
+      workspaces: state.workspaces.some((w) => w.id === created.id)
+        ? state.workspaces
+        : [created, ...state.workspaces],
+      activeWorkspaceId: created.id,
+      ...(event.conversation
+        ? { conversations: state.conversations.map((item) => item.id === event.conversation!.id ? event.conversation! : item) }
+        : {}),
+    }))
+    void useDataStore.getState().loadFileTree(created.id)
+    void useDataStore.getState().refreshGit()
+  }
+  if (event.type === 'conversation:updated' && event.conversation) {
+    const updated = event.conversation
+    useDataStore.setState((state) => ({
+      conversations: state.conversations.map((item) => item.id === updated.id ? updated : item),
+    }))
+  }
   if (event.type === 'turn:completed' || event.type === 'turn:error') {
     if (useAgentStore.getState().runningConversationId === event.conversationId
       || !useAgentStore.getState().runningConversationId) {
@@ -167,6 +188,7 @@ function handleEvent(event: AgentEvent): void {
     case 'turn:started':
       useAgentStore.setState({ runningConversationId: event.conversationId })
       useUIStore.setState({ isSending: true })
+      useDataStore.setState({ error: null })
       if (event.userMessage) upsertMessage(event.userMessage)
       if (event.assistantMessage) upsertMessage(event.assistantMessage)
       break
@@ -218,13 +240,11 @@ function handleEvent(event: AgentEvent): void {
       updateApproval(event)
       break
     case 'turn:completed':
-      if (event.error) useDataStore.setState({ error: event.error })
       void refreshConversation(event.conversationId)
       void useAgentStore.getState().loadChanges(event.conversationId)
       void data.refreshGit()
       break
     case 'turn:error':
-      useDataStore.setState({ error: event.error || 'Agent turn failed' })
       break
     default:
       break

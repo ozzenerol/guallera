@@ -158,8 +158,18 @@ export class MacSplashAdapter {
     return this.sshKeyPath
   }
 
+  private isLocalMac(): boolean {
+    if (process.platform !== 'darwin') return false
+    if (this.sshTarget.trim().toLowerCase() === 'local') return true
+    return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(this.endpoint)
+  }
+
   private async ssh(command: string, timeoutMs: number): Promise<string> {
-    const prefixed = `export PATH="/opt/homebrew/bin:$HOME/.local/bin:$HOME/bin:$PATH"; ${command}`
+    const prefixed = `export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/bin:$PATH"; ${command}`
+    if (this.isLocalMac()) {
+      const result = await this.run('/bin/zsh', ['-lc', prefixed], { timeoutMs })
+      return requireProcessSuccess(result, 'Mac local').stdout
+    }
     const result = await this.run('ssh', [
       '-i', this.expandKeyPath(),
       '-o', 'BatchMode=yes',

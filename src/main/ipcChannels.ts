@@ -22,6 +22,7 @@ export const ipcChannels = {
   files: {
     readTree: 'files:read-tree',
     readPreview: 'files:read-preview',
+    search: 'files:search',
   },
   git: {
     status: 'git:status',
@@ -68,5 +69,10 @@ export const ipcChannels = {
     logs: 'rigs:logs',
     updateConfig: 'rigs:update-config',
     setRole: 'rigs:set-role',
+  },
+  mcp: {
+    list: 'mcp:list',
+    toggle: 'mcp:toggle',
+    reload: 'mcp:reload',
   },
 } as const

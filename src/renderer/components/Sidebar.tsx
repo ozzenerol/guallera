@@ -1,26 +1,38 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import {
   Archive,
+  Check,
   ChevronDown,
   ChevronRight,
+  ChevronsUpDown,
+  Cpu,
   FileCode2,
   Folder,
   FolderOpen,
+  FolderPlus,
+  FolderTree,
   LoaderCircle,
   MessageSquare,
   MoreHorizontal,
+  PanelLeftClose,
   Pin,
   PinOff,
-  Plus,
+  Plug,
   Search,
+  Settings,
+  SquarePen,
+  SquareTerminal,
   Trash2,
   X,
 } from 'lucide-react'
-import type { Conversation, FileTreeEntry } from '../../shared/types'
+import type { Conversation, FileTreeEntry, RigTelemetry } from '../../shared/types'
 import { treeKey, useDataStore } from '../store/data'
+import { useAgentStore } from '../store/agent'
+import { useRigsStore } from '../store/rigs'
 import { useUIStore } from '../store/ui'
 import { cn, formatRelativeTime } from '../lib/utils'
+import { GualleraLogo } from './GualleraLogo'
 import { ResizeHandle } from './ResizeHandle'
 
 type ConversationGroup = 'today' | 'week' | 'older'
@@ -40,6 +52,23 @@ function groupFor(conversation: Conversation): ConversationGroup {
   if (date >= startOfToday) return 'today'
   if (now.getTime() - date.getTime() < 7 * 24 * 60 * 60 * 1000) return 'week'
   return 'older'
+}
+
+function rigDotClass(rig: RigTelemetry | undefined): string {
+  if (!rig) return 'status-muted'
+  if (rig.state === 'running') return 'status-ok'
+  if (rig.state === 'starting' || rig.state === 'restarting') return 'status-warn'
+  if (rig.state === 'error') return 'status-err'
+  return 'status-muted'
+}
+
+function compactRigText(label: string, rig: RigTelemetry | undefined): string {
+  if (!rig) return `${label} --`
+  if (rig.state === 'unreachable') return `${label} off`
+  if (rig.state === 'stopped') return `${label} idle`
+  if (rig.decodeTps > 0) return `${label} ${rig.decodeTps.toFixed(0)} t/s`
+  if (rig.memoryTotalGb > 0) return `${label} ${rig.memoryUsedGb.toFixed(0)}/${rig.memoryTotalGb.toFixed(0)}G`
+  return `${label} on`
 }
 
 function FileTreeBranch({ workspaceId, relativePath = '', depth = 0, query = '' }: {
@@ -85,10 +114,10 @@ function FileTreeBranch({ workspaceId, relativePath = '', depth = 0, query = '' 
   }
 
   if (entries === undefined) {
-    return <div className="tree-loading" style={{ paddingLeft: 8 + depth * 12 }}>Loading files...</div>
+    return <div className="tree-loading" style={{ paddingLeft: 10 + depth * 12 }}>Loading...</div>
   }
   if (visibleEntries.length === 0) {
-    return <div className="tree-empty" style={{ paddingLeft: 8 + depth * 12 }}>{query ? 'No matching files' : 'Empty folder'}</div>
+    return <div className="tree-empty" style={{ paddingLeft: 10 + depth * 12 }}>{query ? 'No matching files' : 'Empty folder'}</div>
   }
 
   return (
@@ -105,8 +134,8 @@ function FileTreeBranch({ workspaceId, relativePath = '', depth = 0, query = '' 
                 onClick={() => toggleDirectory(entry)}
                 aria-expanded={isExpanded}
               >
-                {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                {isExpanded ? <FolderOpen size={14} /> : <Folder size={14} />}
+                {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                {isExpanded ? <FolderOpen size={13} /> : <Folder size={13} />}
                 <span className="tree-name">{entry.name}</span>
               </button>
               {isExpanded && (
@@ -125,11 +154,11 @@ function FileTreeBranch({ workspaceId, relativePath = '', depth = 0, query = '' 
             type="button"
             key={entry.relativePath}
             className={cn('tree-row tree-file', selectedFilePath === entry.relativePath && 'is-active')}
-            style={{ paddingLeft: 24 + depth * 12 }}
+            style={{ paddingLeft: 22 + depth * 12 }}
             onClick={() => openFile(entry)}
             title={entry.relativePath}
           >
-            <FileCode2 size={14} />
+            <FileCode2 size={13} />
             <span className="tree-name">{entry.name}</span>
           </button>
         )
@@ -138,21 +167,33 @@ function FileTreeBranch({ workspaceId, relativePath = '', depth = 0, query = '' 
   )
 }
 
-function ConversationRow({ conversation, active, sending, onSelect }: {
+function ConversationRow({ conversation, active, running, onSelect }: {
   conversation: Conversation
   active: boolean
-  sending: boolean
+  running: boolean
   onSelect: () => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [title, setTitle] = useState(conversation.title)
+  const rowRef = useRef<HTMLDivElement>(null)
   const renameConversation = useDataStore((state) => state.renameConversation)
   const setPinned = useDataStore((state) => state.setPinned)
   const setArchived = useDataStore((state) => state.setArchived)
   const removeConversation = useDataStore((state) => state.removeConversation)
 
   useEffect(() => setTitle(conversation.title), [conversation.title])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (rowRef.current && !rowRef.current.contains(event.target as Node)) {
+        setMenuOpen(false)
+      }
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => window.removeEventListener('pointerdown', onPointerDown)
+  }, [menuOpen])
 
   const commitRename = () => {
     setRenaming(false)
@@ -179,7 +220,8 @@ function ConversationRow({ conversation, active, sending, onSelect }: {
 
   return (
     <div
-      className={cn('conversation-row', active && 'is-active')}
+      ref={rowRef}
+      className={cn('conversation-row', active && 'is-active', menuOpen && 'has-menu')}
       onClick={onSelect}
       onDoubleClick={() => {
         setTitle(conversation.title)
@@ -187,11 +229,11 @@ function ConversationRow({ conversation, active, sending, onSelect }: {
       }}
     >
       <div className="conversation-row-main">
-        <span className="conversation-status">
-          {active && sending
-            ? <LoaderCircle className="spin" size={12} strokeWidth={1.75} />
-            : <span className={cn('conversation-dot', active && 'is-active')} />}
-        </span>
+        {running && (
+          <span className="conversation-status" title="Agent running">
+            <LoaderCircle className="spin" size={12} strokeWidth={2} />
+          </span>
+        )}
         {renaming ? (
           <input
             className="rename-input"
@@ -204,7 +246,7 @@ function ConversationRow({ conversation, active, sending, onSelect }: {
             aria-label="Conversation title"
           />
         ) : (
-          <span className="conversation-title">{conversation.title}</span>
+          <span className="conversation-title" title={conversation.title}>{conversation.title}</span>
         )}
         <span className="conversation-time">{formatRelativeTime(conversation.updatedAt)}</span>
       </div>
@@ -246,18 +288,53 @@ export function Sidebar() {
   const sidebarWidth = useUIStore((state) => state.sidebarWidth)
   const sidebarTab = useUIStore((state) => state.sidebarTab)
   const search = useUIStore((state) => state.sidebarSearch)
+  const terminalOpen = useUIStore((state) => state.terminalOpen)
+  const mcpConnectedCount = useUIStore((state) => state.mcpConnectedCount)
+  const mcpTotalCount = useUIStore((state) => state.mcpTotalCount)
   const setSidebarWidth = useUIStore((state) => state.setSidebarWidth)
   const setSidebarTab = useUIStore((state) => state.setSidebarTab)
   const setSidebarSearch = useUIStore((state) => state.setSidebarSearch)
+  const togglePane = useUIStore((state) => state.togglePane)
+  const openInspector = useUIStore((state) => state.openInspector)
+  const openSettings = useUIStore((state) => state.openSettings)
+
   const workspaces = useDataStore((state) => state.workspaces)
   const activeWorkspaceId = useDataStore((state) => state.activeWorkspaceId)
   const conversations = useDataStore((state) => state.conversations)
   const activeConversationId = useDataStore((state) => state.activeConversationId)
+  const selectWorkspace = useDataStore((state) => state.selectWorkspace)
   const selectConversation = useDataStore((state) => state.selectConversation)
   const createConversation = useDataStore((state) => state.createConversation)
   const createWorkspace = useDataStore((state) => state.createWorkspace)
+
+  const runningConversationId = useAgentStore((state) => state.runningConversationId)
   const isSending = useUIStore((state) => state.isSending)
+  const snapshot = useRigsStore((state) => state.snapshot)
+
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [wsMenuOpen, setWsMenuOpen] = useState(false)
+  const wsMenuRef = useRef<HTMLDivElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
   const workspace = workspaces.find((item) => item.id === activeWorkspaceId)
+  const pc = snapshot?.rigs.find((rig) => rig.rigId === 'rig-basalt-01')
+  const mac = snapshot?.rigs.find((rig) => rig.rigId === 'mac-splash-01')
+
+  useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus()
+  }, [searchOpen])
+
+  useEffect(() => {
+    if (!wsMenuOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (wsMenuRef.current && !wsMenuRef.current.contains(event.target as Node)) {
+        setWsMenuOpen(false)
+      }
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => window.removeEventListener('pointerdown', onPointerDown)
+  }, [wsMenuOpen])
+
   const query = search.trim().toLowerCase()
   const visibleConversations = useMemo(() => conversations.filter((conversation) => {
     return !conversation.archived && (!query || conversation.title.toLowerCase().includes(query))
@@ -276,46 +353,158 @@ export function Sidebar() {
 
   const submitSearch = (event: FormEvent) => event.preventDefault()
 
+  const isRowRunning = (id: string) =>
+    runningConversationId === id || (isSending && activeConversationId === id)
+
   return (
     <aside className={cn('sidebar', !sidebarOpen && 'is-collapsed')} style={{ width: sidebarOpen ? sidebarWidth : 0 }}>
       {sidebarOpen && (
         <>
           <div className="sidebar-inner">
-            <div className="sidebar-top">
-              <button type="button" className="new-conversation" disabled={!activeWorkspaceId} onClick={() => void createConversation()}>
-                <Plus size={14} strokeWidth={1.75} />
-                <span>New conversation</span>
-              </button>
-              {!activeWorkspaceId && (
-                <button type="button" className="workspace-empty-action" onClick={() => void createWorkspace()}>Choose a workspace</button>
-              )}
-              <form className="sidebar-search" onSubmit={submitSearch}>
-                <Search size={14} strokeWidth={1.75} />
-                <input
-                  value={search}
-                  onChange={(event) => setSidebarSearch(event.target.value)}
-                  placeholder={sidebarTab === 'chats' ? 'Filter conversations' : 'Filter files'}
-                  aria-label="Filter sidebar"
-                />
-                {search && <button type="button" onClick={() => setSidebarSearch('')} aria-label="Clear filter"><X size={13} /></button>}
-              </form>
-              <div className="segmented-control" role="tablist" aria-label="Sidebar view">
-                <button type="button" role="tab" aria-selected={sidebarTab === 'chats'} className={sidebarTab === 'chats' ? 'is-active' : ''} onClick={() => setSidebarTab('chats')}>Chats</button>
-                <button type="button" role="tab" aria-selected={sidebarTab === 'files'} className={sidebarTab === 'files' ? 'is-active' : ''} onClick={() => setSidebarTab('files')}>Files</button>
+            <div className="sidebar-header">
+              <div className="sidebar-brand">
+                <GualleraLogo size={19} />
+                <span className="sidebar-brand-name">Guallera</span>
+              </div>
+              <div className="sidebar-header-actions">
+                <button
+                  type="button"
+                  className={cn('rail-icon-btn', (searchOpen || Boolean(search)) && 'is-active')}
+                  title={sidebarTab === 'chats' ? 'Search conversations' : 'Filter files'}
+                  aria-label="Search sidebar"
+                  onClick={() => {
+                    if (searchOpen && !search) setSearchOpen(false)
+                    else setSearchOpen(true)
+                  }}
+                >
+                  <Search size={14} strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  className={cn('rail-icon-btn', sidebarTab === 'files' && 'is-active')}
+                  title={sidebarTab === 'files' ? 'Show conversations' : 'Browse workspace files'}
+                  aria-label="Toggle files view"
+                  onClick={() => setSidebarTab(sidebarTab === 'files' ? 'chats' : 'files')}
+                >
+                  <FolderTree size={14} strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  className="rail-icon-btn"
+                  title="Collapse sidebar (Ctrl+B)"
+                  aria-label="Collapse sidebar"
+                  onClick={() => togglePane('sidebar')}
+                >
+                  <PanelLeftClose size={14} strokeWidth={1.75} />
+                </button>
               </div>
             </div>
+
+            <div className="sidebar-actions">
+              <button
+                type="button"
+                className="rail-new-chat"
+                disabled={!activeWorkspaceId}
+                onClick={() => void createConversation()}
+              >
+                <SquarePen size={14} strokeWidth={1.85} />
+                <span>Start conversation</span>
+                <kbd>Ctrl N</kbd>
+              </button>
+
+              <div className="ws-switcher-wrap" ref={wsMenuRef}>
+                <button
+                  type="button"
+                  className={cn('ws-switcher', wsMenuOpen && 'is-open')}
+                  onClick={() => {
+                    if (workspaces.length === 0) void createWorkspace()
+                    else setWsMenuOpen((open) => !open)
+                  }}
+                  title={workspace?.rootPath || 'Choose a workspace'}
+                >
+                  <Folder size={13} strokeWidth={1.75} />
+                  <span className="ws-switcher-name">{workspace?.name || 'Open workspace...'}</span>
+                  <ChevronsUpDown size={12} strokeWidth={1.75} className="ws-switcher-chevron" />
+                </button>
+                {wsMenuOpen && (
+                  <div className="ws-switcher-menu">
+                    <div className="popover-label">Workspaces</div>
+                    {workspaces.map((item) => (
+                      <button
+                        type="button"
+                        key={item.id}
+                        className={cn(item.id === activeWorkspaceId && 'is-active')}
+                        onClick={() => {
+                          setWsMenuOpen(false)
+                          if (item.id !== activeWorkspaceId) void selectWorkspace(item.id)
+                        }}
+                      >
+                        <Folder size={13} strokeWidth={1.75} />
+                        <span className="ws-menu-copy">
+                          <strong>{item.name}</strong>
+                          <small>{item.rootPath}</small>
+                        </span>
+                        {item.id === activeWorkspaceId && <Check size={12} className="ws-menu-check" />}
+                      </button>
+                    ))}
+                    <div className="ws-menu-divider" />
+                    <button
+                      type="button"
+                      className="ws-menu-add"
+                      onClick={() => {
+                        setWsMenuOpen(false)
+                        void createWorkspace()
+                      }}
+                    >
+                      <FolderPlus size={13} strokeWidth={1.75} />
+                      <span>Open folder...</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {(searchOpen || search.length > 0) && (
+                <form className="sidebar-search" onSubmit={submitSearch}>
+                  <Search size={12} strokeWidth={1.75} />
+                  <input
+                    ref={searchInputRef}
+                    value={search}
+                    onChange={(event) => setSidebarSearch(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        setSidebarSearch('')
+                        setSearchOpen(false)
+                      }
+                    }}
+                    placeholder={sidebarTab === 'chats' ? 'Filter conversations...' : 'Filter files...'}
+                    aria-label="Filter sidebar"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSidebarSearch('')
+                      setSearchOpen(false)
+                    }}
+                    aria-label="Close filter"
+                  >
+                    <X size={12} />
+                  </button>
+                </form>
+              )}
+            </div>
+
             <div className="sidebar-scroll">
               {sidebarTab === 'chats' ? (
                 <div className="conversation-groups">
                   {pinned.length > 0 && (
                     <section className="conversation-section">
-                      <div className="section-label"><Pin size={12} />Pinned</div>
+                      <div className="section-label"><Pin size={10} />Pinned<span>{pinned.length}</span></div>
                       {pinned.map((conversation) => (
                         <ConversationRow
                           key={conversation.id}
                           conversation={conversation}
                           active={conversation.id === activeConversationId}
-                          sending={isSending}
+                          running={isRowRunning(conversation.id)}
                           onSelect={() => void selectConversation(conversation.id)}
                         />
                       ))}
@@ -332,7 +521,7 @@ export function Sidebar() {
                             key={conversation.id}
                             conversation={conversation}
                             active={conversation.id === activeConversationId}
-                            sending={isSending}
+                            running={isRowRunning(conversation.id)}
                             onSelect={() => void selectConversation(conversation.id)}
                           />
                         ))}
@@ -341,13 +530,13 @@ export function Sidebar() {
                   })}
                   {archived.length > 0 && (
                     <section className="conversation-section">
-                      <div className="section-label"><Archive size={12} />Archived</div>
+                      <div className="section-label"><Archive size={10} />Archived<span>{archived.length}</span></div>
                       {archived.map((conversation) => (
                         <ConversationRow
                           key={conversation.id}
                           conversation={conversation}
                           active={conversation.id === activeConversationId}
-                          sending={isSending}
+                          running={isRowRunning(conversation.id)}
                           onSelect={() => void selectConversation(conversation.id)}
                         />
                       ))}
@@ -355,24 +544,86 @@ export function Sidebar() {
                   )}
                   {visibleConversations.length === 0 && archived.length === 0 && (
                     <div className="sidebar-empty">
-                      <MessageSquare size={18} strokeWidth={1.5} />
-                      <span>{query ? 'No conversations match' : 'No conversations yet'}</span>
-                      <small>Start a new conversation to begin.</small>
+                      <MessageSquare size={17} strokeWidth={1.5} />
+                      <span>{query ? 'No matching chats' : 'No conversations yet'}</span>
+                      <small>Press Ctrl+N to start.</small>
                     </div>
                   )}
                 </div>
               ) : activeWorkspaceId ? (
                 <div className="file-tree">
-                  <div className="file-tree-root" title={workspace?.rootPath}>{workspace?.name || 'Workspace'}</div>
+                  <div className="section-label">
+                    <span>Files</span>
+                    <button
+                      type="button"
+                      className="section-inline-link"
+                      onClick={() => setSidebarTab('chats')}
+                    >
+                      Chats
+                    </button>
+                  </div>
                   <FileTreeBranch key={activeWorkspaceId} workspaceId={activeWorkspaceId} query={query} />
                 </div>
               ) : (
-                <div className="sidebar-empty"><Folder size={18} /><span>Select a workspace</span></div>
+                <div className="sidebar-empty"><Folder size={17} /><span>Select a workspace</span></div>
               )}
             </div>
-            {workspace && <div className="sidebar-footer" title={workspace.rootPath}>{workspace.rootPath}</div>}
+
+            <div className="sidebar-dock">
+              <button
+                type="button"
+                className="dock-rigs-row"
+                onClick={() => openInspector('rigs')}
+                title="Open Local & Mac Rig Manager"
+              >
+                <Cpu size={12} strokeWidth={1.75} className="dock-rigs-icon" />
+                <span className="dock-rig-chip">
+                  <span className={cn('status-dot', rigDotClass(pc))} />
+                  <span>{compactRigText('PC', pc)}</span>
+                </span>
+                <span className="dock-sep">·</span>
+                <span className="dock-rig-chip">
+                  <span className={cn('status-dot', rigDotClass(mac))} />
+                  <span>{compactRigText('Mac', mac)}</span>
+                </span>
+              </button>
+
+              <div className="dock-actions-row">
+                <button
+                  type="button"
+                  className="dock-pill"
+                  onClick={() => openSettings('mcp')}
+                  title="Manage MCP servers (iris-rag, searxng)"
+                >
+                  <Plug size={12} strokeWidth={1.75} />
+                  <span className={cn('status-dot', mcpConnectedCount > 0 ? 'status-ok' : 'status-muted')} />
+                  <span>MCP {mcpConnectedCount}/{mcpTotalCount}</span>
+                </button>
+                <div className="dock-actions-right">
+                  <button
+                    type="button"
+                    className={cn('rail-icon-btn', terminalOpen && 'is-active')}
+                    title="Toggle terminal (Ctrl+J)"
+                    aria-label="Toggle terminal"
+                    aria-pressed={terminalOpen}
+                    onClick={() => togglePane('terminal')}
+                  >
+                    <SquareTerminal size={14} strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    className="rail-icon-btn"
+                    title="Settings (Ctrl+,)"
+                    aria-label="Settings"
+                    onClick={() => openSettings('general')}
+                  >
+                    <Settings size={14} strokeWidth={1.75} />
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
-          <ResizeHandle side="right" value={sidebarWidth} min={200} max={340} label="Resize sidebar" onChange={setSidebarWidth} />
+          <ResizeHandle side="right" value={sidebarWidth} min={216} max={340} label="Resize sidebar" onChange={setSidebarWidth} />
         </>
       )}
     </aside>

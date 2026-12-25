@@ -695,11 +695,32 @@ interface ToolCallState {
 }
 
 function parseToolArguments(raw: string): { args: unknown; error?: string } {
-  if (!raw.trim()) return { args: {} }
+  const trimmed = raw.trim()
+  if (!trimmed) return { args: {} }
   try {
-    return { args: JSON.parse(raw) as unknown }
-  } catch (error) {
-    return { args: raw, error: `Invalid tool arguments JSON: ${errorMessage(error)}` }
+    return { args: JSON.parse(trimmed) as unknown }
+  } catch (firstError) {
+    // Attempt lightweight recovery for common local-model JSON quirks (fences, trailing commas)
+    const unfenced = trimmed
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .replace(/,\s*([}\]])/g, '$1')
+      .trim()
+    try {
+      return { args: JSON.parse(unfenced) as unknown }
+    } catch {
+      // Try extracting the first balanced JSON object
+      const start = unfenced.indexOf('{')
+      const end = unfenced.lastIndexOf('}')
+      if (start >= 0 && end > start) {
+        try {
+          return { args: JSON.parse(unfenced.slice(start, end + 1)) as unknown }
+        } catch {
+          // Fall through to error
+        }
+      }
+      return { args: raw, error: `Invalid tool arguments JSON: ${errorMessage(firstError)}` }
+    }
   }
 }
 
@@ -1087,6 +1108,28 @@ class StreamAccumulator {
     })
   }
 
+  private extractXmlToolCalls(): void {
+    const pattern = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi
+    let match: RegExpExecArray | null
+    let extracted = false
+    while ((match = pattern.exec(this.content)) !== null) {
+      const inner = match[1]?.trim()
+      if (!inner) continue
+      const parsed = parseToolArguments(inner)
+      const record = asRecord(parsed.args)
+      const name = firstString(record?.name, asRecord(record?.function)?.name)
+      if (!name) continue
+      const rawArgs = record?.arguments ?? record?.args ?? asRecord(record?.function)?.arguments ?? {}
+      const argsJson = typeof rawArgs === 'string' ? rawArgs : JSON.stringify(rawArgs) ?? '{}'
+      const state = this.toolState(this.nextToolIndex, `call_xml_${this.nextToolIndex + 1}`, name)
+      this.appendToolArguments(state, argsJson)
+      extracted = true
+    }
+    if (extracted) {
+      this.content = this.content.replace(pattern, '').trim()
+    }
+  }
+
   private finishedResponse: AssistantResponse | null = null
 
   finish(): AssistantResponse {
@@ -1094,6 +1137,9 @@ class StreamAccumulator {
     for (const delta of this.thinkParser.finish()) {
       if (delta.kind === 'thought') this.emitThought(delta.text)
       else this.emitContent(delta.text)
+    }
+    if (this.toolStates.size === 0 && this.content.includes('<tool_call>')) {
+      this.extractXmlToolCalls()
     }
     for (const state of [...this.toolStates.values()].sort((a, b) => a.index - b.index)) this.finalizeTool(state)
     const endedAt = this.now()
@@ -1379,6 +1425,7 @@ export class LLMClient {
     const signal = request.signal
     const requestStartedAt = this.now()
     let accumulator: StreamAccumulator | null = null
+    let activeTarget: LLMTarget | null = null
     const emit = (event: LLMStreamEvent): void => request.onEvent?.(event)
     try {
       throwIfAborted(signal)
@@ -1387,6 +1434,7 @@ export class LLMClient {
       const target = request.model
         ? { ...resolved, model: request.model, modelId: request.model }
         : resolved
+      activeTarget = target
       accumulator = new StreamAccumulator(target, emit, this.now)
       const response = await raceWithAbort(this.fetcher(target.requestUrl, {
         method: 'POST',
@@ -1414,9 +1462,21 @@ export class LLMClient {
       await this.consumeResponse(response, accumulator, signal)
       return accumulator.finish()
     } catch (error) {
-      const normalized = signal?.aborted
-        ? abortError(signal)
-        : error instanceof Error ? error : new Error(errorMessage(error))
+      let normalized: Error
+      if (signal?.aborted) {
+        normalized = abortError(signal)
+      } else {
+        const raw = error instanceof Error ? error : new Error(errorMessage(error))
+        const cause = (raw as { cause?: { code?: string; message?: string } }).cause
+        const code = cause?.code
+        if (raw.message === 'fetch failed' || code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'ETIMEDOUT' || code === 'ENOTFOUND') {
+          const detail = code ?? cause?.message ?? raw.message
+          const where = activeTarget ? ` (${activeTarget.rigId} at ${activeTarget.endpoint})` : ''
+          normalized = new Error(`Model endpoint unreachable${where}: ${detail}. Make sure the model server is running.`)
+        } else {
+          normalized = raw
+        }
+      }
       try {
         emit({
           type: 'error',

@@ -5,6 +5,7 @@ import { clamp } from '../lib/utils'
 export type SidebarTab = 'chats' | 'files'
 export type InspectorTab = 'changes' | 'artifact' | 'preview' | 'rigs'
 export type PaneName = 'sidebar' | 'terminal' | 'inspector' | 'rigs'
+export type SettingsSection = 'general' | 'rigs' | 'mcp' | 'commands'
 
 export interface ImageAttachment {
   id: string
@@ -23,25 +24,36 @@ interface UIState {
   inspectorTab: InspectorTab
   sidebarSearch: string
   commandOpen: boolean
+  settingsOpen: boolean
+  settingsSection: SettingsSection
   selectedFilePath: string | null
+  selectedChangeId: string | null
   modelId: string
   permissionMode: PermissionMode
   contextTokens: number
   contextLimit: number
   attachments: ImageAttachment[]
   isSending: boolean
+  composerDraftOverride: { text: string; nonce: number } | null
+  mcpConnectedCount: number
+  mcpTotalCount: number
   togglePane: (pane: PaneName) => void
   openInspector: (tab: InspectorTab) => void
+  openSettings: (section?: SettingsSection) => void
   setSidebarOpen: (open: boolean) => void
   setTerminalOpen: (open: boolean) => void
   setInspectorOpen: (open: boolean) => void
   setSidebarWidth: (width: number) => void
   setInspectorWidth: (width: number) => void
+  setTerminalHeight: (height: number) => void
   setSidebarTab: (tab: SidebarTab) => void
   setInspectorTab: (tab: InspectorTab) => void
   setSidebarSearch: (search: string) => void
   setCommandOpen: (open: boolean) => void
+  setSettingsOpen: (open: boolean) => void
+  setSettingsSection: (section: SettingsSection) => void
   setSelectedFilePath: (path: string | null) => void
+  setSelectedChangeId: (id: string | null) => void
   setModelId: (modelId: string) => void
   setPermissionMode: (mode: PermissionMode) => void
   setContextTokens: (tokens: number) => void
@@ -50,26 +62,34 @@ interface UIState {
   addAttachments: (attachments: ImageAttachment[]) => void
   removeAttachment: (id: string) => void
   setSending: (sending: boolean) => void
+  injectComposerText: (text: string) => void
+  setMcpCounts: (connected: number, total: number) => void
 }
 
 export const useUIStore = create<UIState>((set, get) => ({
   sidebarOpen: true,
   terminalOpen: false,
   inspectorOpen: false,
-  sidebarWidth: 256,
-  inspectorWidth: 460,
-  terminalHeight: 220,
+  sidebarWidth: 252,
+  inspectorWidth: 440,
+  terminalHeight: 228,
   sidebarTab: 'chats',
   inspectorTab: 'changes',
   sidebarSearch: '',
   commandOpen: false,
+  settingsOpen: false,
+  settingsSection: 'general',
   selectedFilePath: null,
-  modelId: 'NemoChonk-Nano-95B-A7B-Heretic',
+  selectedChangeId: null,
+  modelId: 'Qwen4-35B-A3B-MXFP8',
   permissionMode: 'ask',
-  contextTokens: 48 * 1024,
+  contextTokens: 0,
   contextLimit: 256 * 1024,
   attachments: [],
   isSending: false,
+  composerDraftOverride: null,
+  mcpConnectedCount: 0,
+  mcpTotalCount: 0,
   togglePane: (pane) => {
     const state = get()
     if (pane === 'rigs') {
@@ -85,16 +105,24 @@ export const useUIStore = create<UIState>((set, get) => ({
     if (pane === 'inspector') set({ inspectorOpen: !state.inspectorOpen })
   },
   openInspector: (tab) => set({ inspectorOpen: true, inspectorTab: tab }),
+  openSettings: (section) => set({
+    settingsOpen: true,
+    ...(section ? { settingsSection: section } : {}),
+  }),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
   setTerminalOpen: (terminalOpen) => set({ terminalOpen }),
   setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
   setSidebarWidth: (width) => set({ sidebarWidth: clamp(width, 200, 340) }),
   setInspectorWidth: (width) => set({ inspectorWidth: clamp(width, 320, 720) }),
+  setTerminalHeight: (height) => set({ terminalHeight: clamp(height, 140, 480) }),
   setSidebarTab: (sidebarTab) => set({ sidebarTab, sidebarSearch: '' }),
   setInspectorTab: (inspectorTab) => set({ inspectorOpen: true, inspectorTab }),
   setSidebarSearch: (sidebarSearch) => set({ sidebarSearch }),
   setCommandOpen: (commandOpen) => set({ commandOpen }),
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setSettingsSection: (settingsSection) => set({ settingsSection }),
   setSelectedFilePath: (selectedFilePath) => set({ selectedFilePath }),
+  setSelectedChangeId: (selectedChangeId) => set({ selectedChangeId }),
   setModelId: (modelId) => set({ modelId }),
   setPermissionMode: (permissionMode) => set({ permissionMode }),
   setContextTokens: (contextTokens) => set({ contextTokens: Math.max(0, contextTokens) }),
@@ -103,4 +131,6 @@ export const useUIStore = create<UIState>((set, get) => ({
   addAttachments: (attachments) => set({ attachments: [...get().attachments, ...attachments] }),
   removeAttachment: (id) => set({ attachments: get().attachments.filter((item) => item.id !== id) }),
   setSending: (isSending) => set({ isSending }),
+  injectComposerText: (text) => set({ composerDraftOverride: { text, nonce: Date.now() } }),
+  setMcpCounts: (mcpConnectedCount, mcpTotalCount) => set({ mcpConnectedCount, mcpTotalCount }),
 }))

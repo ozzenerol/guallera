@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { Check, Copy } from 'lucide-react'
-import { codeToTokens } from 'shiki'
-import type { BundledLanguage, ThemedToken } from 'shiki'
+import { createHighlighterCore } from 'shiki/core'
+import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
+import vesperTheme from '@shikijs/themes/vesper'
+import type { HighlighterCore, ThemedToken } from 'shiki/core'
 import { cn } from '../lib/utils'
 
 interface CodeBlockProps {
@@ -13,6 +15,82 @@ interface CodeBlockProps {
   showLineNumbers?: boolean
   showHeader?: boolean
   className?: string
+}
+
+const langAliases: Record<string, string> = {
+  py: 'python',
+  js: 'javascript',
+  mjs: 'javascript',
+  cjs: 'javascript',
+  ts: 'typescript',
+  mts: 'typescript',
+  sh: 'bash',
+  shell: 'bash',
+  zsh: 'bash',
+  yml: 'yaml',
+  md: 'markdown',
+  rs: 'rust',
+  'c++': 'cpp',
+  cc: 'cpp',
+  cs: 'csharp',
+  kt: 'kotlin',
+  rb: 'ruby',
+  tf: 'terraform',
+}
+
+const langLoaders: Record<string, () => Promise<{ default?: unknown }>> = {
+  python: () => import('@shikijs/langs/python'),
+  javascript: () => import('@shikijs/langs/javascript'),
+  typescript: () => import('@shikijs/langs/typescript'),
+  tsx: () => import('@shikijs/langs/tsx'),
+  jsx: () => import('@shikijs/langs/jsx'),
+  bash: () => import('@shikijs/langs/bash'),
+  json: () => import('@shikijs/langs/json'),
+  rust: () => import('@shikijs/langs/rust'),
+  go: () => import('@shikijs/langs/go'),
+  css: () => import('@shikijs/langs/css'),
+  html: () => import('@shikijs/langs/html'),
+  yaml: () => import('@shikijs/langs/yaml'),
+  toml: () => import('@shikijs/langs/toml'),
+  sql: () => import('@shikijs/langs/sql'),
+  markdown: () => import('@shikijs/langs/markdown'),
+  c: () => import('@shikijs/langs/c'),
+  cpp: () => import('@shikijs/langs/cpp'),
+  diff: () => import('@shikijs/langs/diff'),
+}
+
+let highlighterPromise: Promise<HighlighterCore> | null = null
+
+function getHighlighter(): Promise<HighlighterCore> {
+  if (!highlighterPromise) {
+    highlighterPromise = createHighlighterCore({
+      themes: [vesperTheme],
+      langs: [],
+      engine: createJavaScriptRegexEngine({ forgiving: true }),
+    })
+  }
+  return highlighterPromise
+}
+
+async function highlightCode(code: string, rawLang: string): Promise<ThemedToken[][]> {
+  const normalized = rawLang.trim().toLowerCase()
+  const lang = langAliases[normalized] ?? normalized
+  const highlighter = await getHighlighter()
+  const loader = langLoaders[lang]
+  if (loader && !highlighter.getLoadedLanguages().includes(lang)) {
+    try {
+      const mod = await loader()
+      await highlighter.loadLanguage((mod.default ?? mod) as Parameters<HighlighterCore['loadLanguage']>[0])
+    } catch {
+      // Fall back to plain text if language grammar fails to load.
+    }
+  }
+  const activeLang = highlighter.getLoadedLanguages().includes(lang) ? lang : 'text'
+  const result = highlighter.codeToTokens(code, {
+    lang: activeLang,
+    theme: 'vesper',
+  })
+  return result.tokens
 }
 
 function tokenStyle(token: ThemedToken): CSSProperties {
@@ -35,32 +113,28 @@ export function CodeBlock({
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
+    if (code.length > 20_000) {
+      setLines(null)
+      return
+    }
     let active = true
     const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const result = await codeToTokens(code, {
-            lang: language.toLowerCase() as BundledLanguage,
-            theme: 'github-dark-default',
-          })
-          if (active) setLines(result.tokens)
-        } catch {
-          try {
-            const result = await codeToTokens(code, { lang: 'text', theme: 'github-dark-default' })
-            if (active) setLines(result.tokens)
-          } catch {
-            if (active) setLines(code.split('\n').map(() => []))
-          }
-        }
-      })()
-    }, 120)
+      void highlightCode(code, language)
+        .then((tokens) => {
+          if (active) setLines(tokens)
+        })
+        .catch(() => {
+          if (active) setLines(code.split('\n').map(() => []))
+        })
+    }, 220)
     return () => {
       active = false
       window.clearTimeout(timer)
     }
   }, [code, language])
 
-  const displayLines = lines ?? code.split('\n').map(() => [])
+  const rawLines = code.split('\n')
+  const displayLines = lines ?? rawLines.map(() => [])
   const copy = async () => {
     try {
       if (navigator.clipboard?.writeText) {
@@ -103,7 +177,7 @@ export function CodeBlock({
                 ? tokens.map((token, tokenIndex) => (
                     <span key={`${token.offset}-${tokenIndex}`} style={tokenStyle(token)}>{token.content}</span>
                   ))
-                : '\u200b'}
+                : (rawLines[lineIndex] || '\u200b')}
             </code>
           </div>
         ))}

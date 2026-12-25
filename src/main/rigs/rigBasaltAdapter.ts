@@ -154,12 +154,12 @@ export function generateBasaltScript(params: BasaltRuntimeParams): string {
   if (basaltFamily(sanitized.modelPath) === 'mistral5') {
     const spec = sanitized.drafter === 'off' ? '0' : '4'
     const vision = sanitized.vision === 'off' ? '' : '  --vision dynamic \\\n'
-    return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt-dist/basalt-v0.10.0-linux-x64"\nMODEL="\${MODEL:-${model}}"\nexec "$DIST/bin/basalt" serve "$MODEL" \\\n  --gpu 0 \\\n  --spec "\${SPEC:-${spec}}" \\\n  --max-context "\${CTX:-${context}}" \\\n  --kv "\${KV:-${kv}}" \\\n${vision}  --vram-reserve-mib "\${RESERVE:-128}" \\\n  --port "\${PORT:-8080}"\n`
+    return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt"\nMODEL="\${MODEL:-${model}}"\nexec "$DIST/bin/basalt" serve "$MODEL" \\\n  --gpu 0 \\\n  --spec "\${SPEC:-${spec}}" \\\n  --max-context "\${CTX:-${context}}" \\\n  --kv "\${KV:-${kv}}" \\\n${vision}  --vram-reserve-mib "\${RESERVE:-128}" \\\n  --host "\${HOST:-0.0.0.0}" \\\n  --port "\${PORT:-8080}"\n`
   }
 
-  const drafterLine = `  --drafter "\${DRAFTER:-${sanitized.drafter}}" \\\n`
+  const drafterLine = `  --drafter "\${DRAFTER:-${sanitized.drafter}}"\n`
   const routeDefault = sanitized.routeTailSkip === 'off' ? '' : sanitized.routeTailSkip
-  return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt-dist/basalt-v0.10.0-linux-x64"\nMODEL="\${MODEL:-${model}}"\nTS="\${TS-${routeDefault}}"\nARGS=(\n  "$MODEL"\n  --gpu 0 \\\n  --kv "\${KV:-${kv}}" \\\n  --max-context "\${CTX:-${context}}" \\\n${drafterLine}  --ple-io "\${PLE:-ram}" \\\n  --port "\${PORT:-8080}"\n)\n[ -n "$TS" ] && ARGS+=(--route-tail-skip "$TS")\n[ -n "\${RESERVE:-}" ] && ARGS+=(--vram-reserve-mib "$RESERVE")\nexec "$DIST/bin/basalt" serve "\${ARGS[@]}"\n`
+  return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt"\nMODEL="\${MODEL:-${model}}"\nTS="\${TS-${routeDefault}}"\nARGS=(\n  "$MODEL"\n  --gpu 0\n  --kv "\${KV:-${kv}}"\n  --max-context "\${CTX:-${context}}"\n${drafterLine}  --ple-io "\${PLE:-ram}"\n  --host "\${HOST:-0.0.0.0}"\n  --port "\${PORT:-8080}"\n)\n[ -n "$TS" ] && ARGS+=(--route-tail-skip "$TS")\n[ -n "\${RESERVE:-}" ] && ARGS+=(--vram-reserve-mib "$RESERVE")\nexec "$DIST/bin/basalt" serve "\${ARGS[@]}"\n`
 }
 
 function prettyBasaltName(filename: string): string {
@@ -361,19 +361,55 @@ export class BasaltAdapter {
     this.endpoint = normalizeHttpUrl(endpoint)
   }
 
+  private isRemoteHost(): boolean {
+    if (process.platform !== 'linux') return true
+    return !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(this.endpoint)
+  }
+
+  private remoteSshTarget(): string {
+    if (process.env.LLM_DECK_PC_SSH) return process.env.LLM_DECK_PC_SSH
+    try {
+      const host = new URL(this.endpoint).hostname
+      if (host && host !== '127.0.0.1' && host !== 'localhost') return `dev@${host}`
+    } catch {
+      // Fallback below
+    }
+    return 'dev@192.168.1.169'
+  }
+
+  private async sshPc(command: string, timeoutMs: number): Promise<string> {
+    const prefixed = `export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"; ${command}`
+    const result = await this.run('ssh', [
+      '-o', 'BatchMode=yes',
+      '-o', 'ConnectTimeout=3',
+      this.remoteSshTarget(),
+      prefixed,
+    ], { timeoutMs })
+    return requireProcessSuccess(result, 'PC SSH').stdout
+  }
+
   async readParams(): Promise<BasaltRuntimeParams> {
     let script = ''
     try {
-      script = await readFile(this.startScriptPath, 'utf8')
+      if (this.isRemoteHost()) {
+        script = await this.sshPc('cat "$HOME/llm/start-qwen4-basalt.sh"', 4_000)
+      } else {
+        script = await readFile(this.startScriptPath, 'utf8')
+      }
     } catch {
       return this.defaultParams()
     }
-    return parseBasaltScript(script, this.homeDir, this.defaultModelPath())
+    return parseBasaltScript(script, this.isRemoteHost() ? '/home/dev' : this.homeDir, this.defaultModelPath())
   }
 
   async writeParams(params: BasaltRuntimeParams): Promise<BasaltRuntimeParams> {
     const sanitized = sanitizeBasaltParams(params)
     const script = generateBasaltScript(sanitized)
+    if (this.isRemoteHost()) {
+      const encoded = Buffer.from(script, 'utf8').toString('base64')
+      await this.sshPc(`mkdir -p "$HOME/llm" && printf '%s' '${encoded}' | base64 -d > "$HOME/llm/start-qwen4-basalt.sh.tmp" && chmod 755 "$HOME/llm/start-qwen4-basalt.sh.tmp" && mv "$HOME/llm/start-qwen4-basalt.sh.tmp" "$HOME/llm/start-qwen4-basalt.sh"`, 8_000)
+      return sanitized
+    }
     await mkdir(dirname(this.startScriptPath), { recursive: true })
     const temporaryPath = join(dirname(this.startScriptPath), `.start-qwen4.${process.pid}.${randomUUID()}.tmp`)
     await writeFile(temporaryPath, script, { encoding: 'utf8', mode: 0o755 })
@@ -388,7 +424,28 @@ export class BasaltAdapter {
 
   async listModels(_forceRefresh = false): Promise<RigModel[]> {
     const models: RigModel[] = []
-    await collectModels(this.modelsDir, 0, models)
+    if (this.isRemoteHost()) {
+      try {
+        const out = await this.sshPc('find "$HOME/llm/models" -maxdepth 6 -type f -name "*.basalt" -printf "%s\\t%p\\n" 2>/dev/null || true', 6_000)
+        for (const line of out.split(/\r?\n/)) {
+          const [sizeStr, filePath] = line.split('\t')
+          if (!filePath) continue
+          const size = Number(sizeStr)
+          models.push({
+            id: filePath,
+            label: prettyBasaltName(basename(filePath)),
+            pathOrRepo: filePath,
+            sizeHint: Number.isFinite(size) && size > 0 ? `${(size / GIB).toFixed(1)} GB` : 'unknown',
+            family: basaltFamily(filePath),
+            opencodeRef: 'local-q4/ckpt',
+          })
+        }
+      } catch {
+        // Fallback below
+      }
+    } else {
+      await collectModels(this.modelsDir, 0, models)
+    }
     if (models.length === 0) {
       const params = await this.readParams()
       models.push({
@@ -414,12 +471,18 @@ export class BasaltAdapter {
 
   async lifecycle(action: 'start' | 'stop' | 'restart' | 'status'): Promise<string> {
     const timeoutMs = action === 'start' ? 130_000 : action === 'restart' ? 150_000 : 20_000
+    if (this.isRemoteHost()) {
+      return (await this.sshPc(`qwen4 ${action}`, timeoutMs)).trim()
+    }
     const result = await this.run(this.cliPath, [action], { timeoutMs })
     return requireProcessSuccess(result, `qwen4 ${action}`).stdout.trim()
   }
 
   async logs(lines = 80): Promise<string[]> {
     const clamped = Math.min(500, Math.max(10, Math.round(lines)))
+    if (this.isRemoteHost()) {
+      return (await this.sshPc(`qwen4 logs ${clamped}`, 8_000)).split(/\r?\n/).filter(Boolean)
+    }
     const result = await this.run(this.cliPath, ['logs', String(clamped)], { timeoutMs: 8_000 })
     return requireProcessSuccess(result, 'qwen4 logs').stdout.split(/\r?\n/).filter(Boolean)
   }
@@ -464,10 +527,13 @@ export class BasaltAdapter {
   }
 
   async pollTelemetry(): Promise<RigTelemetry> {
+    const remote = this.isRemoteHost()
     const [params, ramText, gpu, metricsResult, modelsResult] = await Promise.all([
-      this.readParams(),
-      readFile('/proc/meminfo', 'utf8').catch(() => ''),
-      this.gpuStats(),
+      remote ? this.defaultParams() : this.readParams(),
+      remote ? Promise.resolve('') : readFile('/proc/meminfo', 'utf8').catch(() => ''),
+      remote
+        ? Promise.resolve<GpuStats>({ usedGb: 0, totalGb: 16, utilPct: null, tempC: null })
+        : this.gpuStats(),
       fetchText(this.fetcher, `${this.endpoint}/metrics`, 1_500).then((text) => {
         try {
           return JSON.parse(text) as unknown
@@ -481,7 +547,10 @@ export class BasaltAdapter {
     const ram = readMeminfo(ramText)
     const fallbackModel = basename(params.modelPath).replace(/\.basalt$/i, '')
     const modelFromApi = asArray(asRecord(modelsResult)?.data).map(asRecord).find((item) => item !== null)
-    const activeModel = parsed.activeModel ?? stringValue(modelFromApi?.id) ?? fallbackModel
+    const rawApiModel = parsed.activeModel ?? stringValue(modelFromApi?.id) ?? fallbackModel
+    const isGenericModelId = !rawApiModel || /^(ckpt|default|model|local)$/i.test(rawApiModel.trim())
+    const activeModel = isGenericModelId ? fallbackModel : rawApiModel
+    const activeModelId = rawApiModel || fallbackModel
     const contextSize = parsed.contextSize || numberValue(modelFromApi?.context_length) || params.contextLength
     const metricsFailed = metricsResult == null
     const state: RigTelemetry['state'] = metricsFailed ? 'stopped' : 'running'
@@ -496,12 +565,12 @@ export class BasaltAdapter {
     return {
       rigId: this.rigId,
       displayName: this.rigId,
-      subtitle: 'RTX 5060 Ti 16 GB + 94 GiB RAM · Basalt v0.10.0',
+      subtitle: 'RTX 5060 Ti 16 GB + 94 GiB RAM · Basalt v0.11.0 (fork)',
       endpoint: this.endpoint,
       state,
       phase: metricsFailed ? null : parsed.phase ?? 'ready',
       activeModel,
-      activeModelId: activeModel,
+      activeModelId,
       contextSize,
       decodeTps: metricsFailed ? 0 : parsed.decodeTps ?? 0,
       prefillTps: metricsFailed ? 0 : parsed.prefillTps ?? 0,

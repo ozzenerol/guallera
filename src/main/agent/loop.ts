@@ -1,6 +1,6 @@
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import type {
   AgentEvent,
   AgentStartInput,
@@ -14,6 +14,7 @@ import type {
   Workspace,
 } from '../../shared/types'
 import type { Repositories } from '../db/repositories'
+import type { McpManager } from '../mcp/mcpManager'
 import type { RigManager } from '../rigs/rigManager'
 import { resolveRoleBinding } from '../rigs/rigConfig'
 import { LLMClient } from './llmClient'
@@ -29,8 +30,11 @@ import { SnapshotManager, workspaceForConversation } from './snapshots'
 import { ToolRegistry } from './tools'
 import type { ToolContext, ToolPlanStep, ToolResult } from './tools'
 
-const MAX_TOOL_ROUNDS = 12
+const MAX_TOOL_ROUNDS = 40
 const MAX_OUTPUT_CHARS = 32 * 1024
+const MAX_TOOL_RESULT_CHARS = 24 * 1024
+const READ_ONLY_TOOLS = new Set(['read_file', 'glob', 'grep', 'git_status', 'git_diff', 'web_search'])
+const STREAM_RETRY_DELAYS_MS = [800, 1800]
 
 interface ActiveTurn {
   conversation: Conversation
@@ -49,6 +53,7 @@ interface ActiveTurn {
 export interface AgentLoopOptions {
   repositories: Repositories
   rigManager: RigManager
+  mcpManager?: McpManager
   onEvent: (event: AgentEvent) => void
   llmClient?: LLMClient
 }
@@ -56,18 +61,25 @@ export interface AgentLoopOptions {
 export class AgentLoop {
   private readonly repositories: Repositories
   private readonly rigManager: RigManager
+  private readonly mcpManager?: McpManager
   private readonly onEvent: (event: AgentEvent) => void
   private readonly llm: LLMClient
   private readonly active = new Map<string, ActiveTurn>()
   private readonly registries = new Map<string, ToolRegistry>()
   private readonly sessionApprovals = new Map<string, Set<string>>()
   private readonly prefixes = new Map<string, Promise<{ system: string; tools: Array<Record<string, unknown>> }>>()
+  private readonly autoTitled = new Set<string>()
 
   constructor(options: AgentLoopOptions) {
     this.repositories = options.repositories
     this.rigManager = options.rigManager
+    this.mcpManager = options.mcpManager
     this.onEvent = options.onEvent
     this.llm = options.llmClient ?? new LLMClient(options.rigManager)
+  }
+
+  invalidatePrefixes(): void {
+    this.prefixes.clear()
   }
 
   async start(input: AgentStartInput): Promise<AgentStartResult> {
@@ -82,6 +94,12 @@ export class AgentLoop {
     if (conversation.title === 'New conversation' && userMessage.content.text.trim()) {
       const autoTitle = userMessage.content.text.trim().replace(/\s+/g, ' ').slice(0, 48)
       conversation = this.repositories.conversations.rename(conversation.id, autoTitle)
+      this.emit({
+        type: 'conversation:updated',
+        conversationId: conversation.id,
+        turnIndex: userMessage.turnIndex,
+        conversation,
+      })
     }
     const controller = new AbortController()
     const rigId = userMessage.rigId ?? conversation.orchestratorRig
@@ -311,6 +329,7 @@ export class AgentLoop {
     let assistant = this.repositories.messages.get(turn.currentMessageId)
     if (!assistant) throw new Error('Assistant message was not persisted')
 
+    const recentSignatures = new Map<string, { count: number; failures: number }>()
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
       turn.controller.signal.throwIfAborted()
       if (round > 0) {
@@ -331,14 +350,7 @@ export class AgentLoop {
           message: assistant,
         })
       }
-      const response = await this.llm.stream({
-        messages,
-        target: turn.target,
-        signal: turn.controller.signal,
-        tools: prefix.tools,
-        toolChoice: 'auto',
-        onEvent: (event) => this.onLLMEvent(turn, assistant!.id, event),
-      })
+      const response = await this.streamWithRetry(turn, assistant.id, messages, prefix.tools)
       turn.controller.signal.throwIfAborted()
       const usage = response.usage
       const updated = this.repositories.messages.update(assistant.id, {
@@ -380,19 +392,19 @@ export class AgentLoop {
         return
       }
 
-      for (const [index, call] of response.toolCalls.entries()) {
+      const executeCall = async (call: ToolCallInit, index: number): Promise<ChatMessage> => {
         turn.controller.signal.throwIfAborted()
         const callId = call.callId || call.id || `call_${index + 1}`
         const name = call.name || 'unknown'
         const args = call.args !== undefined ? call.args : parseRawArguments(call.arguments ?? call.function?.arguments)
         const persisted = this.repositories.toolCalls.create({
-          messageId: assistant.id,
+          messageId: assistant!.id,
           callId,
           name,
           args,
           status: 'running',
         })
-        this.emitTool(turn, assistant.id, persisted)
+        this.emitTool(turn, assistant!.id, persisted)
         const authorization = await turn.permissions.authorize({
           conversationId: turn.conversation.id,
           turnIndex: turn.turnIndex,
@@ -412,9 +424,8 @@ export class AgentLoop {
             result,
             durationMs: 0,
           })
-          this.emitTool(turn, assistant.id, { ...rejected, approval: authorization.approval })
-          messages.push(toolToChat(callId, result))
-          continue
+          this.emitTool(turn, assistant!.id, { ...rejected, approval: authorization.approval })
+          return toolToChat(callId, result)
         }
 
         if (name === 'run_command') {
@@ -439,6 +450,8 @@ export class AgentLoop {
             })
           },
           onSubagent: (request) => this.runSubagent(turn, assistant!.id, callId, request),
+          onCreateWorkspace: (input) => this.createAndSwitchWorkspace(turn, input),
+          onWebSearch: (input) => this.webSearch(turn, input),
           onOutput: (chunk) => {
             if (chunk.stream === 'stdout') liveOutput.stdout += chunk.data
             else liveOutput.stderr += chunk.data
@@ -464,7 +477,9 @@ export class AgentLoop {
         }
         let result: ToolResult
         try {
-          result = await turn.registry.execute(name, args, context)
+          result = this.mcpManager?.isMcpTool(name)
+            ? await this.mcpManager.callTool(name, args, turn.controller.signal)
+            : await turn.registry.execute(name, args, context)
         } catch (error) {
           result = {
             content: error instanceof Error ? error.message : String(error),
@@ -480,15 +495,80 @@ export class AgentLoop {
           status,
           durationMs,
         })
-        this.emitTool(turn, assistant.id, completed)
+        this.emitTool(turn, assistant!.id, completed)
         if (name === 'write_file' || name === 'edit_file' || name === 'run_command' || name === 'spawn_subagent') {
           await turn.snapshots.refreshAfter(turn.conversation.id, turn.turnIndex)
           this.emitChanges(turn)
         }
-        messages.push(toolToChat(callId, result))
+        const sig = `${name}:${JSON.stringify(args)}`
+        const prev = recentSignatures.get(sig) ?? { count: 0, failures: 0 }
+        prev.count += 1
+        if (!result.success) prev.failures += 1
+        recentSignatures.set(sig, prev)
+        let forModel = result
+        if (prev.failures >= 2 || prev.count >= 3) {
+          const hint = prev.failures >= 2
+            ? '\n\n[Harness note: this exact tool call has failed repeatedly. Inspect the error and adjust arguments or try a different approach.]'
+            : '\n\n[Harness note: this exact tool call has already run multiple times. Avoid repeating identical calls.]'
+          forModel = { ...result, content: `${result.content}${hint}` }
+        }
+        return toolToChat(callId, forModel)
+      }
+
+      const allReadOnly = response.toolCalls.length > 1
+        && response.toolCalls.every((call) => {
+          const toolName = call.name || ''
+          return READ_ONLY_TOOLS.has(toolName) || toolName.startsWith('mcp__')
+        })
+      if (allReadOnly) {
+        const toolMessages = await Promise.all(
+          response.toolCalls.map((call, index) => executeCall(call, index)),
+        )
+        messages.push(...toolMessages)
+      } else {
+        for (const [index, call] of response.toolCalls.entries()) {
+          messages.push(await executeCall(call, index))
+        }
       }
     }
     throw new Error(`Agent stopped after ${MAX_TOOL_ROUNDS} tool rounds`)
+  }
+
+  private async streamWithRetry(
+    turn: ActiveTurn,
+    messageId: string,
+    messages: ChatMessage[],
+    tools: Array<Record<string, unknown>>,
+  ) {
+    let lastError: unknown
+    for (let attempt = 0; attempt <= STREAM_RETRY_DELAYS_MS.length; attempt += 1) {
+      let emittedAny = false
+      try {
+        return await this.llm.stream({
+          messages,
+          target: turn.target,
+          signal: turn.controller.signal,
+          tools,
+          toolChoice: 'auto',
+          onEvent: (event) => {
+            if (event.type === 'thought' || event.type === 'content' || event.type === 'tool_call') {
+              emittedAny = true
+            }
+            this.onLLMEvent(turn, messageId, event)
+          },
+        })
+      } catch (error) {
+        lastError = error
+        if (emittedAny || turn.controller.signal.aborted || attempt >= STREAM_RETRY_DELAYS_MS.length) {
+          throw error
+        }
+        const msg = error instanceof Error ? error.message : String(error)
+        const transient = /502|503|504|ECONNRESET|ECONNREFUSED|fetch failed|network|socket/i.test(msg)
+        if (!transient) throw error
+        await new Promise((resolve) => setTimeout(resolve, STREAM_RETRY_DELAYS_MS[attempt]))
+      }
+    }
+    throw lastError
   }
 
   private onLLMEvent(turn: ActiveTurn, messageId: string, event: LLMStreamEvent): void {
@@ -547,6 +627,81 @@ export class AgentLoop {
     })
   }
 
+  private async webSearch(
+    turn: ActiveTurn,
+    input: { query: string; categories?: string; time_range?: string; max_results?: number },
+  ): Promise<ToolResult> {
+    const snapshot = await this.rigManager.getSnapshot()
+    const baseUrl = (snapshot.config.searxngUrl || 'http://192.168.1.142:8080').replace(/\/+$/, '')
+    const url = new URL(`${baseUrl}/search`)
+    url.searchParams.set('q', input.query)
+    url.searchParams.set('format', 'json')
+    if (input.categories) url.searchParams.set('categories', input.categories)
+    if (input.time_range) url.searchParams.set('time_range', input.time_range)
+
+    const response = await fetch(url.toString(), {
+      headers: { Accept: 'application/json' },
+      signal: turn.controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(`SearXNG search failed with HTTP ${response.status}`)
+    }
+    const data = await response.json() as {
+      results?: Array<{ title?: string; url?: string; content?: string; engine?: string }>
+    }
+    const limit = Math.min(20, Math.max(1, input.max_results ?? 8))
+    const results = (data.results ?? []).slice(0, limit)
+    if (results.length === 0) {
+      return { success: true, content: `No SearXNG results for "${input.query}".`, data: [] }
+    }
+    const formatted = results
+      .map((item, idx) => {
+        const title = (item.title || 'Untitled').trim()
+        const link = (item.url || '').trim()
+        const snippet = (item.content || '').replace(/\s+/g, ' ').trim()
+        return `${idx + 1}. ${title}\n   ${link}${snippet ? `\n   ${snippet}` : ''}`
+      })
+      .join('\n\n')
+    return {
+      success: true,
+      content: formatted,
+      data: results,
+    }
+  }
+
+  private async createAndSwitchWorkspace(
+    turn: ActiveTurn,
+    input: { name: string; path?: string },
+  ): Promise<ToolResult> {
+    const slug = input.name.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'project'
+    const targetPath = input.path?.trim()
+      ? resolve(input.path.trim().replace(/^~(?=\/|$)/, homedir()))
+      : join(homedir(), 'projects', slug)
+    await mkdir(targetPath, { recursive: true })
+    const existing = this.repositories.workspaces.list().find((w) => w.rootPath === targetPath)
+    const workspace = existing ?? this.repositories.workspaces.create({
+      name: basename(targetPath) || input.name.trim(),
+      rootPath: targetPath,
+    })
+    this.repositories.workspaces.touch(workspace.id)
+    const updatedConversation = this.repositories.conversations.setWorkspace(turn.conversation.id, workspace.id)
+    turn.workspace = workspace
+    turn.conversation = updatedConversation
+    turn.snapshots = new SnapshotManager(this.repositories, workspace)
+    this.emit({
+      type: 'workspace:created',
+      conversationId: turn.conversation.id,
+      turnIndex: turn.turnIndex,
+      workspace,
+      conversation: updatedConversation,
+    })
+    return {
+      success: true,
+      content: `Created and switched to workspace "${workspace.name}" at ${workspace.rootPath}`,
+      data: workspace,
+    }
+  }
+
   private async runSubagent(
     turn: ActiveTurn,
     messageId: string,
@@ -563,6 +718,7 @@ export class AgentLoop {
         turnIndex: turn.turnIndex,
         messageId,
         subagent: {
+          id: callId,
           callId,
           targetRig,
           role: request.role,
@@ -578,13 +734,21 @@ export class AgentLoop {
         modelId: targetRig === workerBinding.rigId ? workerBinding.modelId : null,
       })
       const readOnlyNames = new Set(['read_file', 'glob', 'grep', 'git_status', 'git_diff'])
-      const childTools = turn.registry.definitions
-        .filter((def) => def.name !== 'spawn_subagent' && (!request.readOnly || readOnlyNames.has(def.name)))
-        .map((def) => ({
-          name: def.name,
-          description: def.description,
-          input_schema: def.inputSchema as Record<string, unknown>,
-        }))
+      const mcpChildTools = (this.mcpManager?.getToolDefinitions() ?? []).map((tool) => ({
+        name: tool.qualifiedName,
+        description: tool.description,
+        input_schema: tool.inputSchema,
+      }))
+      const childTools = [
+        ...turn.registry.definitions
+          .filter((def) => def.name !== 'spawn_subagent' && (!request.readOnly || readOnlyNames.has(def.name)))
+          .map((def) => ({
+            name: def.name,
+            description: def.description,
+            input_schema: def.inputSchema as Record<string, unknown>,
+          })),
+        ...mcpChildTools,
+      ]
       const messages: ChatMessage[] = [
         {
           role: 'system',
@@ -596,7 +760,7 @@ export class AgentLoop {
         { role: 'user', content: request.prompt },
       ]
       let finalText = ''
-      for (let round = 0; round < 8; round += 1) {
+      for (let round = 0; round < 16; round += 1) {
         turn.controller.signal.throwIfAborted()
         const response = await this.llm.stream({
           messages,
@@ -618,17 +782,19 @@ export class AgentLoop {
           const subCallId = call.callId || call.id || `sub_${round}_${index}`
           const name = call.name || 'unknown'
           const args = call.args !== undefined ? call.args : parseRawArguments(call.arguments ?? call.function?.arguments)
-          if (request.readOnly && !readOnlyNames.has(name)) {
+          if (request.readOnly && !readOnlyNames.has(name) && !this.mcpManager?.isMcpTool(name)) {
             messages.push(toolToChat(subCallId, { content: 'Blocked: subagent is read-only', success: false }))
             continue
           }
-          const result = await turn.registry.execute(name, args, {
-            workspace: turn.workspace,
-            conversationId: turn.conversation.id,
-            turnIndex: turn.turnIndex,
-            signal: turn.controller.signal,
-            onSnapshot: (path) => turn.snapshots.capture(turn.conversation.id, turn.turnIndex, path).then(() => undefined),
-          })
+          const result = this.mcpManager?.isMcpTool(name)
+            ? await this.mcpManager.callTool(name, args, turn.controller.signal)
+            : await turn.registry.execute(name, args, {
+                workspace: turn.workspace,
+                conversationId: turn.conversation.id,
+                turnIndex: turn.turnIndex,
+                signal: turn.controller.signal,
+                onSnapshot: (path) => turn.snapshots.capture(turn.conversation.id, turn.turnIndex, path).then(() => undefined),
+              })
           messages.push(toolToChat(subCallId, result))
         }
       }
@@ -657,6 +823,21 @@ export class AgentLoop {
     const message = error == null
       ? null
       : error instanceof Error ? error.message : String(error)
+    if (error && !stopped) {
+      const errorText = message || 'Agent turn failed'
+      try {
+        const updated = this.repositories.messages.update(turn.currentMessageId, { error: errorText })
+        this.emit({
+          type: 'message:updated',
+          conversationId: turn.conversation.id,
+          turnIndex: turn.turnIndex,
+          messageId: updated.id,
+          message: updated,
+        })
+      } catch {
+        // Message update failure must not block turn completion.
+      }
+    }
     void turn.snapshots.refreshAfter(turn.conversation.id, turn.turnIndex)
       .then(() => this.emitChanges(turn))
       .catch(() => undefined)
@@ -674,8 +855,59 @@ export class AgentLoop {
         turnIndex: turn.turnIndex,
         error: message || 'Agent turn failed',
       })
+    } else if (!error && !stopped && !this.autoTitled.has(turn.conversation.id) && turn.turnIndex <= 3) {
+      void this.maybeRetitleConversation(turn).catch(() => undefined)
     }
     this.active.delete(turn.conversation.id)
+  }
+
+  private async maybeRetitleConversation(turn: ActiveTurn): Promise<void> {
+    const messages = this.repositories.messages.list(turn.conversation.id)
+    const userMessages = messages.filter((m) => m.role === 'user' && m.content.text.trim().length > 0)
+    if (userMessages.length === 0) return
+    const latestUserText = userMessages[userMessages.length - 1]!.content.text.trim().replace(/\s+/g, ' ')
+    if (userMessages.length < 2 && latestUserText.length < 24) return
+
+    const transcript = messages
+      .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.text.trim().length > 0)
+      .slice(0, 6)
+      .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content.text.trim().slice(0, 240)}`)
+      .join('\n')
+
+    let nextTitle = ''
+    try {
+      const response = await this.llm.stream({
+        role: 'utility',
+        maxTokens: 28,
+        temperature: 0.2,
+        messages: [
+          {
+            role: 'system',
+            content: 'Generate a concise 3 to 5 word title for this chat in Title Case. Output only the title — no quotes, no markdown, no trailing punctuation.',
+          },
+          { role: 'user', content: transcript },
+        ],
+      })
+      nextTitle = response.content
+        .replace(/<think>[\s\S]*?<\/think>/gi, '')
+        .replace(/^["'`#\s]+|["'`.\s]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .slice(0, 52)
+    } catch {
+      if (turn.conversation.title.length < 18 && latestUserText.length >= 15) {
+        nextTitle = latestUserText.slice(0, 48)
+      }
+    }
+
+    if (!nextTitle || nextTitle === turn.conversation.title) return
+    this.autoTitled.add(turn.conversation.id)
+    const renamed = this.repositories.conversations.rename(turn.conversation.id, nextTitle)
+    this.emit({
+      type: 'conversation:updated',
+      conversationId: renamed.id,
+      turnIndex: turn.turnIndex,
+      conversation: renamed,
+    })
   }
 
   private async loadHistory(conversationId: string, turnIndex: number): Promise<ChatMessage[]> {
@@ -705,7 +937,7 @@ export class AgentLoop {
       }))
       history.push({
         role: 'assistant',
-        content: message.thoughtText ? `<think>${message.thoughtText}</think>${message.content.text}` : message.content.text,
+        content: message.content.text,
         thoughtText: message.thoughtText,
         toolCalls,
       })
@@ -737,24 +969,55 @@ export class AgentLoop {
     workspace: Workspace,
     registry: ToolRegistry,
   ): Promise<{ system: string; tools: Array<Record<string, unknown>> }> {
+    if (this.mcpManager) {
+      await this.mcpManager.start().catch(() => undefined)
+    }
     const rules = await Promise.all([
       readOptional(join(workspace.rootPath, 'AGENTS.md')),
       readOptional(join(workspace.rootPath, 'CLAUDE.md')),
       readOptional(join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'guallera', 'rules.md')),
     ])
-    const tools = registry.definitions.map((definition) => ({
-      name: definition.name,
-      description: definition.description,
-      input_schema: definition.inputSchema as Record<string, unknown>,
-    }))
+    const mcpTools = this.mcpManager?.getToolDefinitions() ?? []
+    const tools = [
+      ...registry.definitions.map((definition) => ({
+        name: definition.name,
+        description: definition.description,
+        input_schema: definition.inputSchema as Record<string, unknown>,
+      })),
+      ...mcpTools.map((tool) => ({
+        name: tool.qualifiedName,
+        description: tool.description,
+        input_schema: tool.inputSchema,
+      })),
+    ]
+    const mcpNote = mcpTools.length > 0
+      ? `Connected MCP tools: ${mcpTools.map((t) => t.qualifiedName).join(', ')}`
+      : null
     const system = [
-      'You are the Guallera coding agent. Use the available tools to inspect and change the workspace.',
-      'Work deterministically: inspect before editing, use exact edits, and report the final result when no more tools are needed.',
-      `Workspace root: ${workspace.rootPath}`,
-      'Workspace and user rules:',
+      [
+        'You are Guallera, an expert agentic software engineer running locally.',
+        '',
+        'Communication:',
+        '- Be direct and concise. Omit filler, preamble, sign-offs, and sycophancy.',
+        '- For greetings or simple questions, answer directly without touching workspace files.',
+        '',
+        'Execution & Tool Discipline:',
+        '- Locate before reading: use `glob` and `grep` to find relevant files/symbols, then `read_file` on targeted line ranges.',
+        '- Batch independent read/search calls (`read_file`, `glob`, `grep`, `git_status`, `git_diff`, `web_search`) in parallel in a single turn.',
+        '- Always read a file before editing it. Prefer minimal, surgical `edit_file` calls over full-file rewrites.',
+        '- Use `update_plan` for tasks with 3+ distinct steps; keep step statuses updated (`active`, `done`, `error`).',
+        '- Use `spawn_subagent` to delegate isolated research or parallel subtasks to the worker rig.',
+        '- After modifying code, verify with `run_command` (typecheck, build, or tests) and fix every error before reporting completion.',
+        '- Never repeat a failing tool call unchanged: read the error, inspect the target, and adjust your approach.',
+        '- Workspace isolation: when asked to build a new standalone project/app/game, call `create_workspace` first before writing files.',
+        '',
+        'Accuracy & Safety:',
+        '- Never fabricate file paths, symbols, line numbers, or command outputs. Report only what you directly observed.',
+        '- Explain destructive or irreversible actions before executing them.',
+      ].join('\n'),
+      `Active workspace: ${workspace.rootPath}`,
+      ...(mcpNote ? [mcpNote] : []),
       ...rules.filter((rule): rule is string => rule !== null).map((rule) => `--- rules ---\n${rule}`),
-      'Stable tool schemas:',
-      JSON.stringify(tools),
     ].join('\n\n')
     return { system, tools }
   }
@@ -776,14 +1039,23 @@ function parseRawArguments(raw: string | undefined): unknown {
   }
 }
 
+function capToolContent(text: string): string {
+  if (text.length <= MAX_TOOL_RESULT_CHARS) return text
+  const head = text.slice(0, 16_000)
+  const tail = text.slice(-6_000)
+  const omitted = text.length - head.length - tail.length
+  return `${head}\n\n[... truncated ${omitted} chars ...]\n\n${tail}`
+}
+
 function toolToChat(callId: string, result: ToolResult | unknown): ChatMessage {
-  const content = result && typeof result === 'object' && 'content' in result && typeof (result as { content?: unknown }).content === 'string'
+  const raw = result && typeof result === 'object' && 'content' in result && typeof (result as { content?: unknown }).content === 'string'
     ? (result as { content: string }).content
     : JSON.stringify(result)
+  const content = capToolContent(raw || '{}')
   return {
     role: 'tool',
     tool_call_id: callId,
-    content: content || '{}',
+    content,
     toolResult: result,
   }
 }

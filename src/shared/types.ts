@@ -31,6 +31,16 @@ export interface PlanStep {
   status: 'pending' | 'active' | 'done' | 'error' | 'running' | string
 }
 
+export interface SubagentInfo {
+  id: string
+  targetRig: string
+  role: string
+  modelId?: string | null
+  state: 'running' | 'done' | 'error'
+  summary: string
+  prompt?: string
+}
+
 export interface Message {
   id: string
   conversationId: string
@@ -45,10 +55,12 @@ export interface Message {
   cachedTokens: number | null
   prefillTps: number | null
   decodeTps: number | null
+  error?: string | null
   createdAt: string
   toolCalls?: ToolCall[]
   thoughtDurationMs?: number
   steps?: PlanStep[]
+  subagents?: SubagentInfo[]
 }
 
 export interface CreateMessageInput {
@@ -106,6 +118,9 @@ export interface CreateWorkspaceInput {
 export interface CreateConversationInput {
   workspaceId: string
   title?: string
+  orchestratorRig?: string
+  workerRig?: string
+  permissionMode?: PermissionMode
 }
 
 export type ApprovalDecision = 'approved' | 'approved-session' | 'rejected'
@@ -204,6 +219,8 @@ export interface AgentEvent {
     | 'approval:requested'
     | 'approval:resolved'
     | 'conversation:compacted'
+    | 'conversation:updated'
+    | 'workspace:created'
     | 'turn:completed'
     | 'turn:error'
   conversationId: string
@@ -212,6 +229,8 @@ export interface AgentEvent {
   userMessage?: Message
   assistantMessage?: Message
   message?: Message
+  conversation?: Conversation
+  workspace?: Workspace
   toolCall?: ToolCall
   subagent?: SubagentInfo
   approval?: ToolApproval
@@ -260,6 +279,7 @@ export interface GualleraAPI {
   files: {
     readTree: (workspaceId: string, relativePath?: string) => Promise<FileTreeEntry[]>
     readPreview: (workspaceId: string, relativePath: string) => Promise<FilePreview>
+    search: (workspaceId: string, query?: string, limit?: number) => Promise<string[]>
   }
   git: {
     status: (workspaceId: string) => Promise<GitStatus>
@@ -268,6 +288,10 @@ export interface GualleraAPI {
     minimize: () => Promise<void>
     toggleMaximize: () => Promise<void>
     close: () => Promise<void>
+    zoomIn: () => number
+    zoomOut: () => number
+    resetZoom: () => number
+    setZoomFactor: (factor: number) => number
   }
   app: {
     sessionInfo: () => Promise<SessionInfo>
@@ -311,6 +335,36 @@ export interface GualleraAPI {
     onData: (callback: (payload: { id: string; data: string }) => void) => () => void
     onExit: (callback: (payload: { id: string; exitCode: number }) => void) => () => void
   }
+  mcp: {
+    list: () => Promise<McpServerStatus[]>
+    toggle: (serverId: string, enabled: boolean) => Promise<McpServerStatus[]>
+    reload: () => Promise<McpServerStatus[]>
+  }
+}
+
+export interface McpServerConfig {
+  command: string[]
+  env?: Record<string, string>
+  enabled: boolean
+}
+
+export interface McpConfig {
+  servers: Record<string, McpServerConfig>
+}
+
+export interface McpToolSummary {
+  name: string
+  qualifiedName: string
+  description: string
+}
+
+export interface McpServerStatus {
+  id: string
+  command: string[]
+  enabled: boolean
+  status: 'connected' | 'disconnected' | 'disabled' | 'error'
+  error: string | null
+  tools: McpToolSummary[]
 }
 
 export type RigState =
@@ -381,6 +435,7 @@ export interface RigConfig {
   }
   endpoints: CustomEndpoint[]
   roles: Record<RoleName, RoleBinding>
+  searxngUrl?: string
 }
 
 export interface RigConfigPatch {
@@ -388,6 +443,7 @@ export interface RigConfigPatch {
   mac?: Partial<RigConfig['mac']>
   endpoints?: CustomEndpoint[]
   roles?: Partial<Record<RoleName, RoleBinding>>
+  searxngUrl?: string
 }
 
 export interface RigTelemetry {

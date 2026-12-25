@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import { Brain, ChevronDown, ChevronRight } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, Sparkles } from 'lucide-react'
+import { cn } from '../../lib/utils'
 
 export function ThoughtBlock({
   text,
@@ -10,34 +11,40 @@ export function ThoughtBlock({
   durationMs?: number
   isThinking?: boolean
 }) {
-  const [open, setOpen] = useState(isThinking)
-  const [userToggled, setUserToggled] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [liveMs, setLiveMs] = useState(durationMs ?? 0)
+  const startRef = useRef<number>(Date.now())
 
   useEffect(() => {
-    if (isThinking && !userToggled) {
-      setOpen(true)
+    if (isThinking) {
+      startRef.current = Date.now() - (durationMs ?? 0)
+      const timer = window.setInterval(() => {
+        setLiveMs(Date.now() - startRef.current)
+      }, 200)
+      return () => window.clearInterval(timer)
     }
-  }, [isThinking, userToggled])
+    if (durationMs != null) setLiveMs(durationMs)
+    return undefined
+  }, [isThinking, durationMs])
 
+  const shownMs = isThinking ? liveMs : (durationMs ?? liveMs)
+  const seconds = (shownMs / 1000).toFixed(1)
   const label = isThinking
-    ? 'Thinking...'
-    : durationMs == null
-      ? 'Thought'
-      : `Thought for ${(durationMs / 1000).toFixed(1)}s`
+    ? `Thinking · ${seconds}s`
+    : shownMs > 0
+      ? `Thought for ${seconds}s`
+      : 'Thought'
 
   return (
-    <div className="thought-block">
+    <div className={cn('thought-block', isThinking && 'is-thinking', open && 'is-open')}>
       <button
         type="button"
         className="thought-toggle"
-        onClick={() => {
-          setUserToggled(true)
-          setOpen((value) => !value)
-        }}
+        onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
       >
         {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        <Brain size={13} strokeWidth={1.75} />
+        <Sparkles size={13} strokeWidth={1.75} className={cn(isThinking && 'thought-pulse')} />
         <span>{label}</span>
       </button>
       {open && <div className="thought-content">{text}</div>}

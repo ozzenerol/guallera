@@ -16,21 +16,23 @@ export const DEFAULT_BASALT_ID = 'rig-basalt-01'
 export const DEFAULT_MAC_ID = 'mac-splash-01'
 
 export function defaultRigConfig(): RigConfig {
+  const isMac = process.platform === 'darwin'
   return {
     pc: {
-      endpoint: process.env.LLM_DECK_PC_URL ?? 'http://127.0.0.1:8080',
+      endpoint: process.env.LLM_DECK_PC_URL ?? (isMac ? 'http://192.168.1.169:8080' : 'http://127.0.0.1:8080'),
     },
     mac: {
-      endpoint: process.env.LLM_DECK_MAC_URL ?? 'http://192.168.1.158:8000',
-      sshTarget: process.env.LLM_DECK_MAC_SSH ?? 'ozzenerol@192.168.1.158',
+      endpoint: process.env.LLM_DECK_MAC_URL ?? (isMac ? 'http://127.0.0.1:8000' : 'http://192.168.1.158:8000'),
+      sshTarget: process.env.LLM_DECK_MAC_SSH ?? (isMac ? 'local' : 'ozzenerol@192.168.1.158'),
       sshKeyPath: '~/.ssh/id_ed25519',
     },
     endpoints: [],
     roles: {
-      orchestrator: { rigId: DEFAULT_BASALT_ID, modelId: null },
-      worker: { rigId: DEFAULT_MAC_ID, modelId: null },
+      orchestrator: { rigId: isMac ? DEFAULT_MAC_ID : DEFAULT_BASALT_ID, modelId: null },
+      worker: { rigId: isMac ? DEFAULT_BASALT_ID : DEFAULT_MAC_ID, modelId: null },
       utility: { rigId: 'auto', modelId: null },
     },
+    searxngUrl: process.env.SEARXNG_URL ?? 'http://192.168.1.142:8080',
   }
 }
 
@@ -44,6 +46,7 @@ function cloneConfig(config: RigConfig): RigConfig {
       worker: { ...config.roles.worker },
       utility: { ...config.roles.utility },
     },
+    searxngUrl: config.searxngUrl,
   }
 }
 
@@ -113,6 +116,7 @@ export function normalizeRigConfig(input: unknown, strict = false): RigConfig {
       worker: normalizeRole(roles.worker, defaults.roles.worker, strict),
       utility: normalizeRole(roles.utility, defaults.roles.utility, strict),
     },
+    searxngUrl: safeEndpoint(record.searxngUrl, defaults.searxngUrl ?? 'http://192.168.1.142:8080', strict),
   }
 }
 
@@ -121,6 +125,7 @@ export function mergeRigConfig(current: RigConfig, patch: RigConfigPatch): RigCo
   if (patch.pc) next.pc = { ...next.pc, ...patch.pc }
   if (patch.mac) next.mac = { ...next.mac, ...patch.mac }
   if (patch.endpoints) next.endpoints = patch.endpoints.map((endpoint) => ({ ...endpoint }))
+  if (patch.searxngUrl !== undefined) next.searxngUrl = patch.searxngUrl
   if (patch.roles) {
     for (const role of ['orchestrator', 'worker', 'utility'] as RoleName[]) {
       const binding = patch.roles[role]

@@ -46,6 +46,7 @@ export const schemaSql = `
     cached_tokens INTEGER,
     prefill_tps REAL,
     decode_tps REAL,
+    error_text TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   );
 
@@ -105,5 +106,9 @@ export function openDatabase(filename = getDatabasePath()): Database.Database {
   db.pragma(`busy_timeout = ${DATABASE_BUSY_TIMEOUT_MS}`)
   db.pragma('synchronous = NORMAL')
   db.exec(schemaSql)
+  const messageCols = db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>
+  if (!messageCols.some((col) => col.name === 'error_text')) {
+    db.exec('ALTER TABLE messages ADD COLUMN error_text TEXT')
+  }
   return db
 }

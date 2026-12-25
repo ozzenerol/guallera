@@ -1,10 +1,25 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { SnapshotChange, Workspace } from '../../shared/types'
 import type { FileSnapshot, Repositories } from '../db/repositories'
 
-const MAX_WORKSPACE_SNAPSHOTS = 5_000
+const MAX_WORKSPACE_SNAPSHOTS = 400
+const MAX_SNAPSHOT_FILE_BYTES = 512 * 1024
+const IGNORED_DIRS = new Set([
+  '.git',
+  'node_modules',
+  '.venv',
+  'venv',
+  '__pycache__',
+  'dist',
+  'out',
+  'build',
+  'target',
+  '.next',
+  '.cache',
+])
 
 function asBuffer(value: Buffer | string | null): Buffer | null {
   if (value === null) return null
@@ -70,7 +85,7 @@ async function listFiles(rootPath: string): Promise<string[]> {
       return
     }
     for (const entry of entries) {
-      if (entry.name === '.git' || entry.name === 'node_modules') continue
+      if (IGNORED_DIRS.has(entry.name)) continue
       const path = resolve(directory, entry.name)
       if (entry.isDirectory()) {
         await walk(path)
@@ -113,8 +128,15 @@ export class SnapshotManager {
   }
 
   async captureWorkspace(conversationId: string, turnIndex: number): Promise<void> {
+    if (resolve(this.workspace.rootPath) === resolve(join(homedir(), 'projects'))) return
     const files = await listFiles(this.workspace.rootPath)
-    for (const file of files) await this.capture(conversationId, turnIndex, file)
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i]!
+      const info = await stat(file).catch(() => null)
+      if (info && info.size > MAX_SNAPSHOT_FILE_BYTES) continue
+      await this.capture(conversationId, turnIndex, file)
+      if (i % 25 === 24) await new Promise<void>((r) => setImmediate(r))
+    }
   }
 
   async markAfter(conversationId: string, turnIndex: number, absolutePath: string): Promise<void> {

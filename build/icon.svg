@@ -1,6 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <rect x="16" y="16" width="224" height="224" rx="52" fill="#14171D" stroke="#2A313D" stroke-width="6"/>
-  <path d="M174 88 A58 58 0 1 0 182 146 H128" fill="none" stroke="#6CA4FF" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="128" cy="146" r="10" fill="#ECEFF4"/>
-  <circle cx="174" cy="88" r="10" fill="#34D399"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- App squircle base -->
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="#161616" stroke="#363636" stroke-width="12"/>
+  <rect x="46" y="46" width="420" height="420" rx="92" fill="#121212" stroke="#242424" stroke-width="4"/>
+  <!-- Precision chamfered geometric G (silicon/basalt monolith) -->
+  <path
+    d="M 358 176 L 314 132 L 198 132 L 132 198 L 132 314 L 198 380 L 320 380 L 380 320 L 380 242 L 266 242 L 266 286 L 332 286 L 332 304 L 302 334 L 216 334 L 178 296 L 178 216 L 216 178 L 298 178 L 326 206 Z"
+    fill="#FFC799"
+  />
+  <!-- Subtle top-left highlight bevel on the G -->
+  <path
+    d="M 198 132 L 314 132 L 358 176 L 326 206 L 298 178 L 216 178 L 178 216 L 132 198 Z"
+    fill="#FFE2C8"
+  />
+  <!-- Mint terminal/agent core bar inside the G aperture -->
+  <rect x="214" y="242" width="32" height="44" rx="6" fill="#99FFE4"/>
 </svg>

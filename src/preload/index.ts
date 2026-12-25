@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from 'electron'
 import type {
   AgentEvent,
   AgentStartInput,
@@ -13,6 +13,7 @@ import type {
   FileTreeEntry,
   GitStatus,
   GualleraAPI,
+  McpServerStatus,
   Message,
   RoleBinding,
   RoleName,
@@ -67,6 +68,8 @@ const api: GualleraAPI = {
       invoke<FileTreeEntry[]>(ipcChannels.files.readTree, workspaceId, relativePath),
     readPreview: (workspaceId: string, relativePath: string) =>
       invoke<FilePreview>(ipcChannels.files.readPreview, workspaceId, relativePath),
+    search: (workspaceId: string, query?: string, limit?: number) =>
+      invoke<string[]>(ipcChannels.files.search, workspaceId, query, limit),
   },
   git: {
     status: (workspaceId: string) => invoke<GitStatus>(ipcChannels.git.status, workspaceId),
@@ -75,6 +78,25 @@ const api: GualleraAPI = {
     minimize: () => invoke<void>(ipcChannels.window.minimize),
     toggleMaximize: () => invoke<void>(ipcChannels.window.toggleMaximize),
     close: () => invoke<void>(ipcChannels.window.close),
+    zoomIn: () => {
+      const next = Math.min(2.2, Math.round((webFrame.getZoomFactor() + 0.1) * 10) / 10)
+      webFrame.setZoomFactor(next)
+      return next
+    },
+    zoomOut: () => {
+      const next = Math.max(0.6, Math.round((webFrame.getZoomFactor() - 0.1) * 10) / 10)
+      webFrame.setZoomFactor(next)
+      return next
+    },
+    resetZoom: () => {
+      webFrame.setZoomFactor(1)
+      return 1
+    },
+    setZoomFactor: (factor: number) => {
+      const clamped = Math.min(2.2, Math.max(0.6, factor))
+      webFrame.setZoomFactor(clamped)
+      return clamped
+    },
   },
   app: {
     sessionInfo: () => invoke<SessionInfo>(ipcChannels.app.sessionInfo),
@@ -144,6 +166,12 @@ const api: GualleraAPI = {
     updateConfig: (patch: RigConfigPatch) => invoke<RigConfig>(ipcChannels.rigs.updateConfig, patch),
     setRole: (role: RoleName, binding: RoleBinding) =>
       invoke<RigConfig>(ipcChannels.rigs.setRole, role, binding),
+  },
+  mcp: {
+    list: () => invoke<McpServerStatus[]>(ipcChannels.mcp.list),
+    toggle: (serverId: string, enabled: boolean) =>
+      invoke<McpServerStatus[]>(ipcChannels.mcp.toggle, serverId, enabled),
+    reload: () => invoke<McpServerStatus[]>(ipcChannels.mcp.reload),
   },
 }
 

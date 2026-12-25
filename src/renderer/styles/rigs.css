@@ -59,14 +59,14 @@ select {
 
 .rig-card-subtitle {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.4;
 }
 
 .rig-card-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
 
 .rig-card-actions button,
@@ -77,13 +77,13 @@ select {
   align-items: center;
   justify-content: center;
   height: 28px;
-  gap: 4px;
-  padding: 0 8px;
+  gap: 5px;
+  padding: 0 9px;
   border: 1px solid var(--border-default);
-  border-radius: 6px;
+  border-radius: 7px;
   background: var(--bg-surface-1);
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: 11px;
   transition: border-color 120ms ease-out, background-color 120ms ease-out, color 120ms ease-out;
 }
 
@@ -116,7 +116,7 @@ select {
   margin: 0;
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10.5px;
 }
 
 .rig-role {
@@ -125,17 +125,17 @@ select {
   gap: 4px;
   margin-top: 0;
   color: var(--accent);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .rig-error {
-  padding: 8px;
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 128, 128, 0.35);
+  border-radius: 7px;
   background: var(--diff-del-bg);
   color: var(--status-err);
-  font-size: 10px;
-  line-height: 1.4;
+  font-size: 11px;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
@@ -173,7 +173,7 @@ select {
   justify-content: space-between;
   gap: 8px;
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .telemetry-number {
@@ -202,7 +202,7 @@ select {
 
 .telemetry-detail {
   color: var(--text-muted);
-  font-size: 9px;
+  font-size: 10.5px;
 }
 
 .rig-rate-grid {
@@ -215,21 +215,22 @@ select {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 7px;
   background: var(--bg-surface-1);
 }
 
 .rig-rate-grid span {
   color: var(--text-muted);
-  font-size: 9px;
+  font-size: 10px;
   text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
 .rig-rate-grid strong {
   color: var(--text-primary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -240,7 +241,7 @@ select {
   gap: 8px;
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -251,7 +252,7 @@ select {
   min-width: 0;
   gap: 4px;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .rig-field > span {
@@ -267,15 +268,15 @@ select {
 .endpoint-editor select {
   width: 100%;
   min-width: 0;
-  height: 28px;
-  padding: 0 6px;
+  height: 30px;
+  padding: 0 8px;
   border: 1px solid var(--border-default);
-  border-radius: 6px;
+  border-radius: 7px;
   outline: 0;
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .rig-field input:focus,

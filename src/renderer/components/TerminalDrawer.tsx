@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { PointerEvent as ReactPointerEvent } from 'react'
 import { Plus, SquareTerminal, X } from 'lucide-react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -25,13 +26,27 @@ function XtermPane({ sessionId, active }: { sessionId: string; active: boolean }
     const term = new Terminal({
       cursorBlink: true,
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-      fontSize: 12,
-      lineHeight: 1.35,
+      fontSize: 12.5,
+      lineHeight: 1.4,
       theme: {
-        background: '#0E1013',
-        foreground: '#E6EAF0',
-        cursor: '#6CA4FF',
-        selectionBackground: 'rgba(108, 164, 255, 0.25)',
+        background: '#111111',
+        foreground: '#ECECEC',
+        cursor: '#FFC799',
+        cursorAccent: '#111111',
+        selectionBackground: 'rgba(255, 199, 153, 0.22)',
+        black: '#181818',
+        red: '#FF8080',
+        green: '#99FFE4',
+        yellow: '#FFC799',
+        blue: '#B8B8B8',
+        magenta: '#FFC799',
+        cyan: '#99FFE4',
+        white: '#ECECEC',
+        brightBlack: '#666666',
+        brightRed: '#FF9999',
+        brightGreen: '#B8FFEE',
+        brightYellow: '#FFD9B8',
+        brightWhite: '#FFFFFF',
       },
     })
     const fit = new FitAddon()
@@ -77,6 +92,8 @@ function XtermPane({ sessionId, active }: { sessionId: string; active: boolean }
 export function TerminalDrawer() {
   const open = useUIStore((state) => state.terminalOpen)
   const height = useUIStore((state) => state.terminalHeight)
+  const setTerminalHeight = useUIStore((state) => state.setTerminalHeight)
+  const setTerminalOpen = useUIStore((state) => state.setTerminalOpen)
   const workspaces = useDataStore((state) => state.workspaces)
   const activeWorkspaceId = useDataStore((state) => state.activeWorkspaceId)
   const messages = useDataStore((state) => state.messages)
@@ -105,6 +122,21 @@ export function TerminalDrawer() {
     }
   }, [open])
 
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    const startY = event.clientY
+    const startHeight = height
+    const onMove = (moveEvent: PointerEvent) => {
+      setTerminalHeight(startHeight + (startY - moveEvent.clientY))
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
   if (!open) return null
 
   const commandCalls = messages.flatMap((msg) => {
@@ -114,9 +146,16 @@ export function TerminalDrawer() {
 
   return (
     <section className="terminal-drawer" style={{ height }} aria-label="Terminal drawer">
+      <div
+        className="terminal-resize-handle"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize terminal"
+        onPointerDown={startResize}
+      />
       <div className="terminal-header">
         <div className="terminal-title">
-          <SquareTerminal size={14} strokeWidth={1.75} />
+          <SquareTerminal size={13} strokeWidth={1.75} />
           <span>Terminal</span>
         </div>
         <div className="terminal-tabs">
@@ -130,9 +169,12 @@ export function TerminalDrawer() {
             type="button"
             className={cn(activeTab === 'agent-output' && 'is-active')}
             onClick={() => setActiveTab('agent-output')}
-          >agent output</button>
+          >Agent output</button>
           <button type="button" onClick={() => void createShell()} title="New shell tab" aria-label="New shell tab">
             <Plus size={12} />
+          </button>
+          <button type="button" onClick={() => setTerminalOpen(false)} title="Hide terminal (Ctrl+J)" aria-label="Hide terminal">
+            <X size={12} />
           </button>
         </div>
       </div>

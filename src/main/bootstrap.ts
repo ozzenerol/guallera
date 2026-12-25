@@ -1,4 +1,6 @@
-import { basename } from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, join } from 'node:path'
 import type { Conversation, Workspace } from '../shared/types'
 import type { Repositories } from './db/repositories'
 
@@ -11,11 +13,15 @@ export function ensureDefaultState(
   repositories: Repositories,
   rootPath = process.cwd(),
 ): DefaultState {
+  const isGualleraSource = rootPath === '/home/dev/projects/guallera' || basename(rootPath) === 'guallera'
+  const fallbackRoot = join(homedir(), 'projects')
+  const initialRoot = isGualleraSource ? fallbackRoot : rootPath
   let workspace = repositories.workspaces.list()[0]
   if (!workspace) {
+    if (isGualleraSource) mkdirSync(initialRoot, { recursive: true })
     workspace = repositories.workspaces.create({
-      name: basename(rootPath) || 'Guallera',
-      rootPath,
+      name: basename(initialRoot) || 'Projects',
+      rootPath: initialRoot,
     })
   } else {
     repositories.workspaces.touch(workspace.id)

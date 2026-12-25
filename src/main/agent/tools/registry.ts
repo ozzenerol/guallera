@@ -146,6 +146,24 @@ export const TOOL_DEFINITIONS = [
       read_only: { type: 'boolean', default: false },
     }, ['role', 'prompt']),
   },
+  {
+    name: 'create_workspace',
+    description: 'Create and switch to a new dedicated workspace folder (default ~/projects/<slug>) for a new project, app, or game.',
+    inputSchema: objectSchema({
+      name: { type: 'string', minLength: 1, maxLength: 120 },
+      path: { type: 'string', minLength: 1, maxLength: 500 },
+    }, ['name']),
+  },
+  {
+    name: 'web_search',
+    description: 'Search the web using the local SearXNG instance and return titles, URLs, and snippets.',
+    inputSchema: objectSchema({
+      query: { type: 'string', minLength: 1, maxLength: 500 },
+      categories: { type: 'string', maxLength: 100 },
+      time_range: { type: 'string', enum: ['day', 'month', 'year'] },
+      max_results: { type: 'integer', minimum: 1, maximum: 20, default: 8 },
+    }, ['query']),
+  },
 ] as const satisfies readonly ToolDefinition[]
 
 export interface PlanData {
@@ -201,6 +219,28 @@ export class ToolRegistry {
           break
         case 'spawn_subagent':
           result = await spawnSubagentTool(normalized, context)
+          break
+        case 'create_workspace':
+          if (!context.onCreateWorkspace) {
+            result = failureResult('create_workspace is unavailable in this context')
+            break
+          }
+          result = await context.onCreateWorkspace({
+            name: requiredString(normalized, 'name'),
+            path: typeof normalized.path === 'string' ? normalized.path : undefined,
+          })
+          break
+        case 'web_search':
+          if (!context.onWebSearch) {
+            result = failureResult('web_search is unavailable in this context')
+            break
+          }
+          result = await context.onWebSearch({
+            query: requiredString(normalized, 'query'),
+            categories: typeof normalized.categories === 'string' ? normalized.categories : undefined,
+            time_range: typeof normalized.time_range === 'string' ? normalized.time_range : undefined,
+            max_results: typeof normalized.max_results === 'number' ? normalized.max_results : undefined,
+          })
           break
       }
       return result as ToolResult<T>
@@ -269,15 +309,22 @@ async function spawnSubagentTool(
 }
 
 function normalizeArgs(args: unknown, name: string): Record<string, unknown> {
-  if (args === undefined) return {}
+  if (args === undefined || args === null) return {}
   if (!isRecord(args)) throw new Error('Tool arguments must be an object')
   const normalized: Record<string, unknown> = { ...args }
   const alias = (from: string, to: string): void => {
     if (normalized[from] !== undefined && normalized[to] === undefined) normalized[to] = normalized[from]
     delete normalized[from]
   }
+  if (name === 'read_file' || name === 'write_file' || name === 'edit_file') {
+    alias('file_path', 'path')
+    alias('filePath', 'path')
+    alias('filepath', 'path')
+  }
   if (name === 'read_file') {
     alias('start_line', 'offset')
+    alias('startLine', 'offset')
+    alias('endLine', 'end_line')
     if (normalized.end_line !== undefined) {
       const end = normalized.end_line
       const start = typeof normalized.offset === 'number' ? normalized.offset : 1
@@ -288,23 +335,71 @@ function normalizeArgs(args: unknown, name: string): Record<string, unknown> {
       delete normalized.end_line
     }
   }
-  if (name === 'edit_file' && Array.isArray(normalized.edits)) {
-    normalized.edits = normalized.edits.map((value) => {
-      if (!isRecord(value)) return value
-      const edit = { ...value }
-      if (edit.target !== undefined && edit.oldString === undefined) edit.oldString = edit.target
-      if (edit.replacement !== undefined && edit.newString === undefined) edit.newString = edit.replacement
-      delete edit.target
-      delete edit.replacement
-      return edit
-    })
+  if (name === 'edit_file') {
+    // Allow flat single-edit calls ({ path, target, replacement } or { path, old_string, new_string })
+    if (!Array.isArray(normalized.edits)) {
+      const target = normalized.target ?? normalized.oldString ?? normalized.old_string
+      const replacement = normalized.replacement ?? normalized.newString ?? normalized.new_string
+      if (typeof target === 'string' && typeof replacement === 'string') {
+        normalized.edits = [{ oldString: target, newString: replacement }]
+        delete normalized.target
+        delete normalized.replacement
+        delete normalized.oldString
+        delete normalized.newString
+        delete normalized.old_string
+        delete normalized.new_string
+      }
+    }
+    if (Array.isArray(normalized.edits)) {
+      normalized.edits = normalized.edits.map((value) => {
+        if (!isRecord(value)) return value
+        const edit = { ...value }
+        if (edit.target !== undefined && edit.oldString === undefined) edit.oldString = edit.target
+        if (edit.old_string !== undefined && edit.oldString === undefined) edit.oldString = edit.old_string
+        if (edit.replacement !== undefined && edit.newString === undefined) edit.newString = edit.replacement
+        if (edit.new_string !== undefined && edit.newString === undefined) edit.newString = edit.new_string
+        delete edit.target
+        delete edit.replacement
+        delete edit.old_string
+        delete edit.new_string
+        return edit
+      })
+    }
   }
   if (name === 'glob') {
     alias('cwd', 'path')
+    alias('directory', 'path')
     alias('max_results', 'maxResults')
   }
-  if (name === 'grep') alias('max_results', 'maxResults')
-  if (name === 'run_command') alias('timeout_ms', 'timeout')
+  if (name === 'grep') {
+    alias('query', 'pattern')
+    alias('max_results', 'maxResults')
+    alias('case_sensitive', 'caseSensitive')
+    alias('fixed_strings', 'fixedStrings')
+  }
+  if (name === 'run_command') {
+    alias('cmd', 'command')
+    alias('timeout_ms', 'timeout')
+  }
+  if (name === 'update_plan' && Array.isArray(normalized.steps)) {
+    normalized.steps = normalized.steps.map((value) => {
+      if (!isRecord(value)) return value
+      const step = { ...value }
+      if (step.status === 'in_progress') step.status = 'active'
+      else if (step.status === 'completed') step.status = 'done'
+      else if (step.status === 'failed') step.status = 'error'
+      else if (step.status === 'skipped') step.status = 'done'
+      return step
+    })
+  }
+  // Strip harmless unknown extra keys (e.g. explanation/reason emitted by local models)
+  const def = TOOL_DEFINITIONS.find((candidate) => candidate.name === name)
+  if (def && def.inputSchema.properties) {
+    const allowed = new Set(Object.keys(def.inputSchema.properties))
+    for (const key of Object.keys(normalized)) {
+      if (!allowed.has(key)) delete normalized[key]
+    }
+  }
   return normalized
 }
 

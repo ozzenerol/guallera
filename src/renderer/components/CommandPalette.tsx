@@ -6,8 +6,10 @@ import {
   MessageSquare,
   PanelLeft,
   PanelRight,
+  Plug,
   Plus,
   Search,
+  Settings,
   SquareTerminal,
 } from 'lucide-react'
 import { useDataStore } from '../store/data'
@@ -28,6 +30,7 @@ interface PaletteCommand {
 export function CommandPalette() {
   const open = useUIStore((state) => state.commandOpen)
   const setOpen = useUIStore((state) => state.setCommandOpen)
+  const openSettings = useUIStore((state) => state.openSettings)
   const togglePane = useUIStore((state) => state.togglePane)
   const workspaces = useDataStore((state) => state.workspaces)
   const activeWorkspaceId = useDataStore((state) => state.activeWorkspaceId)
@@ -35,6 +38,7 @@ export function CommandPalette() {
   const activeConversationId = useDataStore((state) => state.activeConversationId)
   const selectWorkspace = useDataStore((state) => state.selectWorkspace)
   const selectConversation = useDataStore((state) => state.selectConversation)
+  const createConversation = useDataStore((state) => state.createConversation)
   const createWorkspace = useDataStore((state) => state.createWorkspace)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -86,6 +90,16 @@ export function CommandPalette() {
       action: () => void createWorkspace(),
     })
   }
+  if (matches('New conversation', 'Start a fresh chat Ctrl N')) {
+    commands.push({
+      id: 'conversation-new',
+      section: 'Conversations',
+      label: 'New conversation',
+      detail: 'Ctrl N',
+      icon: <Plus size={15} strokeWidth={1.75} />,
+      action: () => void createConversation(),
+    })
+  }
   conversations.filter((conversation) => matches(conversation.title, conversation.id)).forEach((conversation) => {
     commands.push({
       id: `conversation-${conversation.id}`,
@@ -97,22 +111,42 @@ export function CommandPalette() {
       action: () => void selectConversation(conversation.id),
     })
   })
-  const panes: Array<{ id: PaneName; label: string; icon: ReactNode }> = [
-    { id: 'sidebar', label: 'Toggle Sidebar', icon: <PanelLeft size={15} strokeWidth={1.75} /> },
-    { id: 'terminal', label: 'Toggle Terminal', icon: <SquareTerminal size={15} strokeWidth={1.75} /> },
-    { id: 'inspector', label: 'Toggle Inspector', icon: <PanelRight size={15} strokeWidth={1.75} /> },
-    { id: 'rigs', label: 'Open Rigs', icon: <Cpu size={15} strokeWidth={1.75} /> },
+  const panes: Array<{ id: PaneName; label: string; detail: string; icon: ReactNode }> = [
+    { id: 'sidebar', label: 'Toggle Sidebar', detail: 'Ctrl B', icon: <PanelLeft size={15} strokeWidth={1.75} /> },
+    { id: 'terminal', label: 'Toggle Terminal', detail: 'Ctrl J', icon: <SquareTerminal size={15} strokeWidth={1.75} /> },
+    { id: 'inspector', label: 'Toggle Inspector', detail: 'Ctrl .', icon: <PanelRight size={15} strokeWidth={1.75} /> },
+    { id: 'rigs', label: 'Open Rigs', detail: 'Inspector', icon: <Cpu size={15} strokeWidth={1.75} /> },
   ]
-  panes.filter((pane) => matches(pane.label, 'Pane')).forEach((pane) => {
+  panes.filter((pane) => matches(pane.label, `${pane.detail} Pane`)).forEach((pane) => {
     commands.push({
       id: `pane-${pane.id}`,
       section: 'Panes',
       label: pane.label,
-      detail: 'Pane',
+      detail: pane.detail,
       icon: pane.icon,
       action: () => togglePane(pane.id),
     })
   })
+  if (matches('Open MCP Servers', 'iris-rag searxng tools settings')) {
+    commands.push({
+      id: 'open-mcp-settings',
+      section: 'Panes',
+      label: 'MCP Servers (iris-rag, searxng)',
+      detail: 'Settings → MCP',
+      icon: <Plug size={15} strokeWidth={1.75} />,
+      action: () => openSettings('mcp'),
+    })
+  }
+  if (matches('Open Settings', 'Preferences Rigs Commands Ctrl ,')) {
+    commands.push({
+      id: 'open-settings',
+      section: 'Panes',
+      label: 'Open Settings',
+      detail: 'Ctrl ,',
+      icon: <Settings size={15} strokeWidth={1.75} />,
+      action: () => openSettings('general'),
+    })
+  }
 
   useEffect(() => setActiveIndex(0), [normalizedQuery])
 

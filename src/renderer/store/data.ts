@@ -11,6 +11,17 @@ import type {
   Workspace,
 } from '../../shared/types'
 import { errorMessage, getApi } from '../lib/api'
+import { useUIStore } from './ui'
+
+function syncContextTokens(messages: Message[]): void {
+  const latestWithTokens = [...messages].reverse().find((m) => m.promptTokens != null)
+  if (latestWithTokens?.promptTokens != null) {
+    useUIStore.getState().setContextTokens(latestWithTokens.promptTokens + (latestWithTokens.completionTokens ?? 0))
+    return
+  }
+  const approx = messages.reduce((sum, m) => sum + Math.ceil((m.content.text.length + (m.thoughtText?.length ?? 0)) / 4), 0)
+  useUIStore.getState().setContextTokens(approx)
+}
 
 export function treeKey(workspaceId: string, relativePath = ''): string {
   return `${workspaceId}:${relativePath}`
@@ -144,10 +155,14 @@ export const useDataStore = create<DataState>((set, get) => ({
   selectConversation: async (id) => {
     const api = getApi()
     set({ activeConversationId: id, messages: [], preview: null, previewPath: null, previewLoading: false, error: null })
+    useUIStore.getState().setContextTokens(0)
     if (!id || !api) return
     try {
       const messages = await api.messages.list(id)
-      if (get().activeConversationId === id) set({ messages })
+      if (get().activeConversationId === id) {
+        set({ messages })
+        syncContextTokens(messages)
+      }
     } catch (error) {
       if (get().activeConversationId === id) set({ error: errorMessage(error) })
     }
@@ -170,6 +185,7 @@ export const useDataStore = create<DataState>((set, get) => ({
         previewPath: null,
         previewLoading: false,
       })
+      useUIStore.getState().setContextTokens(0)
       return conversation
     } catch (error) {
       set({ error: errorMessage(error) })

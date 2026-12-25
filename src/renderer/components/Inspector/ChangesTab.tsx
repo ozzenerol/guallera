@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import { FileDiff, GitBranch, RotateCcw } from 'lucide-react'
 import { useAgentStore } from '../../store/agent'
 import { useDataStore } from '../../store/data'
+import { useUIStore } from '../../store/ui'
 import { cn } from '../../lib/utils'
 import { DiffViewer } from './DiffViewer'
 
@@ -12,10 +13,10 @@ export function ChangesTab() {
   const loadChanges = useAgentStore((state) => state.loadChanges)
   const revertFile = useAgentStore((state) => state.revertFile)
   const revertTurn = useAgentStore((state) => state.revertTurn)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const selectedId = useUIStore((state) => state.selectedChangeId)
+  const setSelectedId = useUIStore((state) => state.setSelectedChangeId)
 
   useEffect(() => {
-    setSelectedId(null)
     if (conversationId) void loadChanges(conversationId)
   }, [conversationId, loadChanges])
 
