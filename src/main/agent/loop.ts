@@ -1,4 +1,4 @@
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import type {
@@ -953,30 +953,51 @@ export class AgentLoop {
     return history
   }
 
-  private stablePrefix(
+  private async stablePrefix(
     workspace: Workspace,
     registry: ToolRegistry,
   ): Promise<{ system: string; tools: Array<Record<string, unknown>> }> {
-    const cached = this.prefixes.get(workspace.rootPath)
+    const rulePaths = instructionPaths(workspace.rootPath)
+    const mtimeSig = await computeMtimeSignature(rulePaths)
+    const cacheKey = `${workspace.rootPath}::${mtimeSig}`
+    const cached = this.prefixes.get(cacheKey)
     if (cached) return cached
-    const pending = this.makePrefix(workspace, registry)
-    this.prefixes.set(workspace.rootPath, pending)
-    pending.catch(() => this.prefixes.delete(workspace.rootPath))
+    for (const key of [...this.prefixes.keys()]) {
+      if (key.startsWith(`${workspace.rootPath}::`)) this.prefixes.delete(key)
+    }
+    const pending = this.makePrefix(workspace, registry, rulePaths)
+    this.prefixes.set(cacheKey, pending)
+    pending.catch(() => this.prefixes.delete(cacheKey))
     return pending
   }
 
   private async makePrefix(
     workspace: Workspace,
     registry: ToolRegistry,
+    rulePaths: string[],
   ): Promise<{ system: string; tools: Array<Record<string, unknown>> }> {
     if (this.mcpManager) {
       await this.mcpManager.start().catch(() => undefined)
     }
-    const rules = await Promise.all([
-      readOptional(join(workspace.rootPath, 'AGENTS.md')),
-      readOptional(join(workspace.rootPath, 'CLAUDE.md')),
-      readOptional(join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'guallera', 'rules.md')),
-    ])
+    const configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
+    const gualleraAgentsPath = join(configHome, 'guallera', 'AGENTS.md')
+    const opencodeAgentsPath = join(configHome, 'opencode', 'AGENTS.md')
+    const loaded = await Promise.all(rulePaths.map(async (filePath) => ({
+      filePath,
+      content: await readOptional(filePath),
+    })))
+    const hasGualleraAgents = loaded.some((item) => item.filePath === gualleraAgentsPath && item.content !== null)
+    const seenContent = new Set<string>()
+    const ruleSections: string[] = []
+    for (const item of loaded) {
+      if (!item.content) continue
+      // Only fall back to ~/.config/opencode/AGENTS.md when ~/.config/guallera/AGENTS.md does not exist.
+      if (item.filePath === opencodeAgentsPath && hasGualleraAgents) continue
+      const trimmed = item.content.trim()
+      if (!trimmed || seenContent.has(trimmed)) continue
+      seenContent.add(trimmed)
+      ruleSections.push(`--- ${item.filePath} ---\n${trimmed}`)
+    }
     const mcpTools = this.mcpManager?.getToolDefinitions() ?? []
     const tools = [
       ...registry.definitions.map((definition) => ({
@@ -995,29 +1016,18 @@ export class AgentLoop {
       : null
     const system = [
       [
-        'You are Guallera, an expert agentic software engineer running locally.',
-        '',
-        'Communication:',
-        '- Be direct and concise. Omit filler, preamble, sign-offs, and sycophancy.',
+        'You are Guallera, a local coding agent. Use the available tools to read, search, edit, and verify code directly.',
+        '- Read relevant files before editing; make minimal, targeted changes matching existing codebase conventions.',
+        '- Locate before reading (`glob` / `grep`), batch independent read-only calls in parallel, and use `update_plan` for multi-step tasks.',
+        '- Never invent file paths, symbols, line numbers, or command outputs; verify edits with tests, typechecks, or builds when available.',
+        '- Keep shell commands focused and explain non-trivial destructive or system-changing actions briefly.',
         '- For greetings or simple questions, answer directly without touching workspace files.',
-        '',
-        'Execution & Tool Discipline:',
-        '- Locate before reading: use `glob` and `grep` to find relevant files/symbols, then `read_file` on targeted line ranges.',
-        '- Batch independent read/search calls (`read_file`, `glob`, `grep`, `git_status`, `git_diff`, `web_search`) in parallel in a single turn.',
-        '- Always read a file before editing it. Prefer minimal, surgical `edit_file` calls over full-file rewrites.',
-        '- Use `update_plan` for tasks with 3+ distinct steps; keep step statuses updated (`active`, `done`, `error`).',
-        '- Use `spawn_subagent` to delegate isolated research or parallel subtasks to the worker rig.',
-        '- After modifying code, verify with `run_command` (typecheck, build, or tests) and fix every error before reporting completion.',
-        '- Never repeat a failing tool call unchanged: read the error, inspect the target, and adjust your approach.',
-        '- Workspace isolation: when asked to build a new standalone project/app/game, call `create_workspace` first before writing files.',
-        '',
-        'Accuracy & Safety:',
-        '- Never fabricate file paths, symbols, line numbers, or command outputs. Report only what you directly observed.',
-        '- Explain destructive or irreversible actions before executing them.',
+        '- When asked to build a new standalone project/app, call `create_workspace` first before writing files.',
+        '- Follow all output and style rules in AGENTS.md strictly.',
       ].join('\n'),
       `Active workspace: ${workspace.rootPath}`,
       ...(mcpNote ? [mcpNote] : []),
-      ...rules.filter((rule): rule is string => rule !== null).map((rule) => `--- rules ---\n${rule}`),
+      ...ruleSections,
     ].join('\n\n')
     return { system, tools }
   }
@@ -1058,6 +1068,29 @@ function toolToChat(callId: string, result: ToolResult | unknown): ChatMessage {
     content,
     toolResult: result,
   }
+}
+
+function instructionPaths(workspaceRoot: string): string[] {
+  const configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
+  return [
+    join(configHome, 'guallera', 'AGENTS.md'),
+    join(configHome, 'opencode', 'AGENTS.md'),
+    join(configHome, 'guallera', 'rules.md'),
+    join(workspaceRoot, 'AGENTS.md'),
+    join(workspaceRoot, 'CLAUDE.md'),
+  ]
+}
+
+async function computeMtimeSignature(paths: string[]): Promise<string> {
+  const parts = await Promise.all(paths.map(async (filePath) => {
+    try {
+      const info = await stat(filePath)
+      return String(Math.trunc(info.mtimeMs))
+    } catch {
+      return '0'
+    }
+  }))
+  return parts.join(':')
 }
 
 async function readOptional(path: string): Promise<string | null> {

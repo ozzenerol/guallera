@@ -379,7 +379,7 @@ export function SettingsModal() {
 
                 <h3>Custom Commands &amp; Rules</h3>
                 <p className="settings-muted">
-                  Custom slash commands load from <code>~/.config/guallera/commands/*.md</code> and global instructions from <code>~/.config/guallera/rules.md</code>.
+                  Custom slash commands load from <code>~/.config/guallera/commands/*.md</code>. Global instructions load from <code>~/.config/guallera/AGENTS.md</code> (falling back to <code>~/.config/opencode/AGENTS.md</code>), plus workspace <code>AGENTS.md</code> and <code>CLAUDE.md</code>.
                 </p>
                 {customCommands.length > 0 ? (
                   <div className="settings-cmd-list">
