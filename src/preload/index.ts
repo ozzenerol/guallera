@@ -4,6 +4,8 @@ import type {
   AgentStartInput,
   AgentStartResult,
   ApprovalDecision,
+  BtwStartInput,
+  BtwStartResult,
   Conversation,
   ConversationSettings,
   CreateConversationInput,
@@ -104,6 +106,8 @@ const api: GualleraAPI = {
   agent: {
     start: (input: AgentStartInput) => invoke<AgentStartResult>(ipcChannels.agent.start, input),
     stop: (conversationId?: string) => invoke<void>(ipcChannels.agent.stop, conversationId),
+    btw: (input: BtwStartInput) => invoke<BtwStartResult>(ipcChannels.agent.btw, input),
+    stopBtw: (btwId?: string) => invoke<void>(ipcChannels.agent.stopBtw, btwId),
     compact: (conversationId: string) => invoke(ipcChannels.agent.compact, conversationId),
     listCommands: () => invoke(ipcChannels.agent.listCommands),
     respondApproval: (input: { approvalId: string; decision: ApprovalDecision; note?: string }) =>

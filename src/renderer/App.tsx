@@ -3,6 +3,7 @@ import { getApi } from './lib/api'
 import { Titlebar } from './components/Titlebar'
 import { Sidebar } from './components/Sidebar'
 import { Timeline } from './components/Timeline'
+import { BtwPanel } from './components/Timeline/BtwPanel'
 import { ReviewChangesBar } from './components/Timeline/ReviewChangesBar'
 import { Composer } from './components/Composer'
 import { Inspector } from './components/Inspector'
@@ -99,6 +100,7 @@ export default function App() {
         <div className="workspace-stage">
           <main className="center-pane">
             <Timeline />
+            <BtwPanel />
             <ReviewChangesBar />
             <Composer />
           </main>

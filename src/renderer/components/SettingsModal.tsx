@@ -367,6 +367,7 @@ export function SettingsModal() {
               <div className="settings-group">
                 <h3>Built-in Slash Commands</h3>
                 <div className="settings-cmd-list">
+                  <div><code>/btw &lt;question&gt;</code><span>Ask a quick ephemeral side question without touching history</span></div>
                   <div><code>/agent &lt;task&gt;</code><span>Delegate a task to a worker subagent</span></div>
                   <div><code>/plan &lt;goal&gt;</code><span>Create a step-by-step plan before editing</span></div>
                   <div><code>/review</code><span>Review uncommitted changes for bugs &amp; edge cases</span></div>

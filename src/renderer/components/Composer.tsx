@@ -32,6 +32,7 @@ const permissionOptions: Array<{ value: PermissionMode; label: string; descripti
 ]
 
 const builtinCommands = [
+  { command: '/btw', label: 'Side question', description: 'Quick ephemeral answer without touching chat history', content: '' },
   { command: '/agent', label: 'Delegate to subagent', description: 'Spawn a worker subagent for a focused task', content: '' },
   { command: '/plan', label: 'Plan first', description: 'Produce a step-by-step plan before editing', content: '' },
   { command: '/review', label: 'Review changes', description: 'Inspect git diff for bugs and regressions', content: '' },
@@ -164,6 +165,7 @@ export function Composer() {
 
   const startAgent = useAgentStore((state) => state.start)
   const stopAgent = useAgentStore((state) => state.stop)
+  const askBtw = useAgentStore((state) => state.askBtw)
   const rigSnapshot = useRigsStore((state) => state.snapshot)
 
   const isGenericModel = (name: string | null | undefined): boolean => !name || /^(ckpt|default|model|local)$/i.test(name.trim())
@@ -415,12 +417,30 @@ export function Composer() {
   }
 
   const send = async () => {
+    const rawText = text.trim()
+    const btwMatch = /^\/btw(?:\s+([\s\S]+))?$/i.exec(rawText)
+    if (btwMatch) {
+      const question = (btwMatch[1] ?? '').trim()
+      if (!question) {
+        setText('/btw ')
+        textareaRef.current?.focus()
+        return
+      }
+      setSlashOpen(false)
+      setMentionMatch(null)
+      setModelOpen(false)
+      setPermissionOpen(false)
+      setText('')
+      setHistoryIndex(-1)
+      draftRef.current = ''
+      void askBtw(question)
+      return
+    }
     if (isSending) {
       await stopAgent()
       setSending(false)
       return
     }
-    const rawText = text.trim()
     if (!rawText && attachments.length === 0) return
     if (rawText === '/compact') {
       await runCompact()
@@ -620,7 +640,7 @@ export function Composer() {
             onClick={(event) => syncPopovers(text, event.currentTarget.selectionStart)}
             onKeyDown={keyDown}
             onPaste={paste}
-            placeholder="Ask anything... (@ to mention files, / for commands)"
+            placeholder="Ask anything... (/btw side question, @ files, / commands)"
             aria-label="Message"
           />
 
@@ -756,16 +776,22 @@ export function Composer() {
               limit={contextLimit}
               toneClass={contextClass}
             />
-            <button
-              type="button"
-              className={cn('send-button', isSending && 'is-stop')}
-              title={isSending ? 'Stop generation' : 'Send message (Enter)'}
-              aria-label={isSending ? 'Stop generation' : 'Send message'}
-              disabled={!isSending && !text.trim() && attachments.length === 0}
-              onClick={() => void send()}
-            >
-              {isSending ? <Square size={10} fill="currentColor" /> : <ArrowUp size={15} strokeWidth={2.35} />}
-            </button>
+            {(() => {
+              const isBtwDraft = /^\/btw\s+\S/i.test(text.trim())
+              const showStop = isSending && !isBtwDraft
+              return (
+                <button
+                  type="button"
+                  className={cn('send-button', showStop && 'is-stop', isBtwDraft && 'is-btw')}
+                  title={showStop ? 'Stop generation' : isBtwDraft ? 'Ask ephemeral side question (/btw)' : 'Send message (Enter)'}
+                  aria-label={showStop ? 'Stop generation' : isBtwDraft ? 'Ask side question' : 'Send message'}
+                  disabled={!showStop && !text.trim() && attachments.length === 0}
+                  onClick={() => void send()}
+                >
+                  {showStop ? <Square size={10} fill="currentColor" /> : <ArrowUp size={15} strokeWidth={2.35} />}
+                </button>
+              )
+            })()}
           </div>
         </div>
       </div>

@@ -12,13 +12,31 @@ import { errorMessage, getApi } from '../lib/api'
 import { useDataStore } from './data'
 import { useUIStore } from './ui'
 
+export interface BtwState {
+  id: string
+  conversationId: string
+  question: string
+  content: string
+  thoughtText: string
+  thoughtDurationMs?: number
+  modelId: string | null
+  rigId: string | null
+  decodeTps: number | null
+  status: 'streaming' | 'done' | 'stopped' | 'error'
+  error: string | null
+}
+
 interface AgentState {
   initialized: boolean
   runningConversationId: string | null
   changes: SnapshotChange[]
+  btw: BtwState | null
   initialize: () => void
   start: (input: AgentStartInput) => Promise<AgentStartResult | null>
   stop: () => Promise<void>
+  askBtw: (question: string) => Promise<void>
+  stopBtw: () => Promise<void>
+  dismissBtw: () => void
   respondApproval: (approvalId: string, decision: ApprovalDecision, note?: string) => Promise<void>
   loadChanges: (conversationId?: string | null) => Promise<void>
   revertFile: (conversationId: string, snapshotId: string) => Promise<void>
@@ -155,7 +173,58 @@ async function refreshConversation(conversationId: string): Promise<void> {
 
 function handleEvent(event: AgentEvent): void {
   const data = useDataStore.getState()
-  const ui = useUIStore.getState()
+  if (event.type === 'btw:started' && event.btwId) {
+    useAgentStore.setState((state) => ({
+      btw: {
+        id: event.btwId!,
+        conversationId: event.conversationId,
+        question: event.question ?? state.btw?.question ?? '',
+        content: '',
+        thoughtText: '',
+        modelId: event.modelId ?? null,
+        rigId: event.rigId ?? null,
+        decodeTps: null,
+        status: 'streaming',
+        error: null,
+      },
+    }))
+    return
+  }
+  if (event.type === 'btw:delta' && event.btwId && event.delta) {
+    useAgentStore.setState((state) => {
+      if (!state.btw || (state.btw.id && state.btw.id !== event.btwId)) return state
+      return {
+        btw: {
+          ...state.btw,
+          id: event.btwId!,
+          ...(event.kind === 'thought'
+            ? {
+                thoughtText: `${state.btw.thoughtText}${event.delta}`,
+                ...(event.elapsedMs != null ? { thoughtDurationMs: event.elapsedMs } : {}),
+              }
+            : { content: `${state.btw.content}${event.delta}` }),
+        },
+      }
+    })
+    return
+  }
+  if (event.type === 'btw:completed' && event.btwId) {
+    useAgentStore.setState((state) => {
+      if (!state.btw || (state.btw.id && state.btw.id !== event.btwId)) return state
+      return {
+        btw: {
+          ...state.btw,
+          id: event.btwId!,
+          content: event.content != null && event.content.length > 0 ? event.content : state.btw.content,
+          thoughtText: event.thoughtText ?? state.btw.thoughtText,
+          decodeTps: event.decodeTps ?? state.btw.decodeTps,
+          status: event.status ?? 'done',
+          error: event.error ?? null,
+        },
+      }
+    })
+    return
+  }
   if (event.type === 'workspace:created' && event.workspace) {
     const created = event.workspace
     useDataStore.setState((state) => ({
@@ -255,6 +324,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   initialized: false,
   runningConversationId: null,
   changes: [],
+  btw: null,
 
   initialize: () => {
     if (get().initialized) return
@@ -304,6 +374,60 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     } catch (error) {
       useDataStore.setState({ error: errorMessage(error) })
     }
+  },
+
+  askBtw: async (question) => {
+    const api = getApi()
+    const trimmed = question.trim()
+    if (!api || !trimmed) return
+    const { activeConversationId, activeWorkspaceId } = useDataStore.getState()
+    set({
+      btw: {
+        id: '',
+        conversationId: activeConversationId ?? '',
+        question: trimmed,
+        content: '',
+        thoughtText: '',
+        modelId: null,
+        rigId: null,
+        decodeTps: null,
+        status: 'streaming',
+        error: null,
+      },
+    })
+    try {
+      const result = await api.agent.btw({
+        conversationId: activeConversationId,
+        workspaceId: activeWorkspaceId,
+        question: trimmed,
+      })
+      set((state) => (state.btw && !state.btw.id ? { btw: { ...state.btw, id: result.id } } : state))
+    } catch (error) {
+      set((state) => ({
+        btw: state.btw
+          ? { ...state.btw, status: 'error', error: errorMessage(error) }
+          : null,
+      }))
+    }
+  },
+
+  stopBtw: async () => {
+    const api = getApi()
+    const current = get().btw
+    if (!api || !current) return
+    try {
+      await api.agent.stopBtw(current.id || undefined)
+    } catch {
+      // Ignore stop errors
+    }
+  },
+
+  dismissBtw: () => {
+    const current = get().btw
+    if (current?.status === 'streaming') {
+      void get().stopBtw()
+    }
+    set({ btw: null })
   },
 
   respondApproval: async (approvalId, decision, note) => {

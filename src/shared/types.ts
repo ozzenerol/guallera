@@ -168,6 +168,17 @@ export interface AgentStartInput {
   userMessageId: string
 }
 
+export interface BtwStartInput {
+  conversationId: string | null
+  workspaceId: string | null
+  question: string
+}
+
+export interface BtwStartResult {
+  id: string
+  question: string
+}
+
 export interface AgentStartResult {
   conversationId: string
   turnIndex: number
@@ -223,8 +234,18 @@ export interface AgentEvent {
     | 'workspace:created'
     | 'turn:completed'
     | 'turn:error'
+    | 'btw:started'
+    | 'btw:delta'
+    | 'btw:completed'
   conversationId: string
   turnIndex: number
+  btwId?: string
+  question?: string
+  modelId?: string | null
+  rigId?: string | null
+  content?: string
+  thoughtText?: string | null
+  decodeTps?: number | null
   messageId?: string
   userMessage?: Message
   assistantMessage?: Message
@@ -310,6 +331,8 @@ export interface GualleraAPI {
   agent: {
     start: (input: AgentStartInput) => Promise<AgentStartResult>
     stop: (conversationId?: string) => Promise<void>
+    btw: (input: BtwStartInput) => Promise<BtwStartResult>
+    stopBtw: (btwId?: string) => Promise<void>
     compact: (conversationId: string) => Promise<CompactResult>
     listCommands: () => Promise<SlashCommandEntry[]>
     respondApproval: (input: {

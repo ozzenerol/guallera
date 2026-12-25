@@ -39,6 +39,8 @@ export const ipcChannels = {
     event: 'agent:event',
     start: 'agent:start',
     stop: 'agent:stop',
+    btw: 'agent:btw',
+    stopBtw: 'agent:stop-btw',
     compact: 'agent:compact',
     listCommands: 'agent:list-commands',
     respondApproval: 'agent:respond-approval',

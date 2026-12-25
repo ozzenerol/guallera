@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
@@ -6,6 +7,8 @@ import type {
   AgentStartInput,
   AgentStartResult,
   ApprovalDecision,
+  BtwStartInput,
+  BtwStartResult,
   CompactResult,
   Conversation,
   Message,
@@ -65,6 +68,7 @@ export class AgentLoop {
   private readonly onEvent: (event: AgentEvent) => void
   private readonly llm: LLMClient
   private readonly active = new Map<string, ActiveTurn>()
+  private readonly btwControllers = new Map<string, AbortController>()
   private readonly registries = new Map<string, ToolRegistry>()
   private readonly sessionApprovals = new Map<string, Set<string>>()
   private readonly prefixes = new Map<string, Promise<{ system: string; tools: Array<Record<string, unknown>> }>>()
@@ -182,6 +186,187 @@ export class AgentLoop {
     }
   }
 
+  stopBtw(btwId?: string): void {
+    if (btwId) {
+      const controller = this.btwControllers.get(btwId)
+      if (controller) {
+        controller.abort()
+        this.btwControllers.delete(btwId)
+      }
+      return
+    }
+    for (const [id, controller] of [...this.btwControllers]) {
+      controller.abort()
+      this.btwControllers.delete(id)
+    }
+  }
+
+  async btw(input: BtwStartInput): Promise<BtwStartResult> {
+    const question = input.question.trim()
+    if (!question) throw new Error('Side question cannot be empty')
+    const id = randomUUID()
+    const controller = new AbortController()
+    // Cancel any previous in-flight /btw so only the latest side question streams cleanly
+    this.stopBtw()
+    this.btwControllers.set(id, controller)
+    void this.runBtw(id, input, question, controller)
+    return { id, question }
+  }
+
+  private async runBtw(
+    id: string,
+    input: BtwStartInput,
+    question: string,
+    controller: AbortController,
+  ): Promise<void> {
+    const conversationId = input.conversationId ?? ''
+    try {
+      const conversation = input.conversationId ? this.repositories.conversations.get(input.conversationId) : null
+      const workspace = conversation
+        ? this.repositories.workspaces.get(conversation.workspaceId)
+        : input.workspaceId
+          ? this.repositories.workspaces.get(input.workspaceId)
+          : null
+
+      // Prefer an idle online rig if the orchestrator is currently busy running a turn
+      const snapshot = await this.rigManager.getSnapshot()
+      const mainBusy = input.conversationId ? Boolean(this.active.get(input.conversationId) && !this.active.get(input.conversationId)!.finished) : false
+      const orchestratorRigId = conversation?.orchestratorRig ?? resolveRoleBinding(snapshot.config, 'orchestrator', snapshot.rigs).rigId
+      let target: LLMTarget
+      if (mainBusy) {
+        const alternate = snapshot.rigs.find((rig) => rig.state === 'running' && rig.rigId !== orchestratorRigId)
+        if (alternate) {
+          target = await this.llm.resolveTarget('utility', controller.signal, { rigId: alternate.rigId, modelId: null })
+        } else {
+          target = await this.llm.resolveTarget('orchestrator', controller.signal, { rigId: orchestratorRigId, modelId: null })
+        }
+      } else {
+        target = await this.llm.resolveTarget('orchestrator', controller.signal, { rigId: orchestratorRigId, modelId: null })
+      }
+
+      const displayModel = target.telemetry?.activeModel && !/^(ckpt|default|model|local)$/i.test(target.telemetry.activeModel)
+        ? target.telemetry.activeModel
+        : target.model
+
+      this.emit({
+        type: 'btw:started',
+        conversationId,
+        turnIndex: 0,
+        btwId: id,
+        question,
+        modelId: displayModel,
+        rigId: target.rigId,
+      })
+
+      // Load global AGENTS.md rules for output style parity
+      const rulePaths = instructionPaths(workspace?.rootPath ?? homedir())
+      const configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
+      const gualleraAgentsPath = join(configHome, 'guallera', 'AGENTS.md')
+      const opencodeAgentsPath = join(configHome, 'opencode', 'AGENTS.md')
+      const loadedRules = await Promise.all(rulePaths.slice(0, 3).map(async (filePath) => ({
+        filePath,
+        content: await readOptional(filePath),
+      })))
+      const hasGualleraAgents = loadedRules.some((item) => item.filePath === gualleraAgentsPath && item.content !== null)
+      const rulesBlock = loadedRules
+        .filter((item) => item.content && !(item.filePath === opencodeAgentsPath && hasGualleraAgents))
+        .map((item) => item.content!.trim())
+        .filter(Boolean)
+        .join('\n\n')
+
+      const systemParts = [
+        'You are answering an ephemeral side question (/btw) from the user alongside their active coding conversation.',
+        '- Answer directly, concisely, and accurately using the conversation context provided.',
+        '- You have NO tools in /btw mode: do not claim to read files, run commands, or edit code. If answering requires inspecting files or running tools, state briefly what you would need to check.',
+        '- This exchange is ephemeral and will not be saved to conversation history.',
+      ]
+      if (workspace) systemParts.push(`Active workspace: ${workspace.rootPath}`)
+      if (rulesBlock) systemParts.push(`--- rules ---\n${rulesBlock}`)
+
+      // Include recent read-only conversation context without mutating history
+      const messages: ChatMessage[] = [{ role: 'system', content: systemParts.join('\n\n') }]
+      if (conversation) {
+        const stored = this.repositories.messages.list(conversation.id)
+        const recent = stored.slice(-16)
+        for (const msg of recent) {
+          if (msg.role === 'user' && msg.content.text.trim()) {
+            messages.push({ role: 'user', content: msg.content.text.slice(0, 6000) })
+          } else if (msg.role === 'assistant') {
+            const parts: string[] = []
+            const calls = this.repositories.toolCalls.listForMessage(msg.id)
+            if (calls.length > 0) {
+              const callSummary = calls
+                .map((c) => `- ${c.name}(${JSON.stringify(c.args).slice(0, 160)}) -> ${c.status}`)
+                .join('\n')
+              parts.push(`[Tools used:\n${callSummary}]`)
+            }
+            if (msg.content.text.trim()) parts.push(msg.content.text.slice(0, 6000))
+            if (parts.length > 0) {
+              messages.push({ role: 'assistant', content: parts.join('\n\n') })
+            }
+          }
+        }
+      }
+      messages.push({ role: 'user', content: `[Side question /btw]: ${question}` })
+
+      const response = await this.llm.stream({
+        messages,
+        target,
+        signal: controller.signal,
+        maxTokens: 2048,
+        onEvent: (event: LLMStreamEvent) => {
+          if (event.type === 'content' && event.delta) {
+            this.emit({
+              type: 'btw:delta',
+              conversationId,
+              turnIndex: 0,
+              btwId: id,
+              kind: 'content',
+              delta: event.delta,
+              elapsedMs: event.elapsedMs,
+            })
+          } else if (event.type === 'thought' && event.delta) {
+            this.emit({
+              type: 'btw:delta',
+              conversationId,
+              turnIndex: 0,
+              btwId: id,
+              kind: 'thought',
+              delta: event.delta,
+              elapsedMs: event.elapsedMs,
+            })
+          }
+        },
+      })
+
+      this.emit({
+        type: 'btw:completed',
+        conversationId,
+        turnIndex: 0,
+        btwId: id,
+        content: response.content,
+        thoughtText: response.thought || null,
+        decodeTps: response.usage?.decodeTps ?? null,
+        status: 'done',
+      })
+    } catch (error) {
+      const stopped = controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')
+      const message = error instanceof Error ? error.message : String(error)
+      this.emit({
+        type: 'btw:completed',
+        conversationId,
+        turnIndex: 0,
+        btwId: id,
+        status: stopped ? 'stopped' : 'error',
+        ...(stopped ? {} : { error: message || 'Side question failed' }),
+      })
+    } finally {
+      if (this.btwControllers.get(id) === controller) {
+        this.btwControllers.delete(id)
+      }
+    }
+  }
+
   respondApproval(approvalId: string, decision: ApprovalDecision, note?: string): ToolApproval | null {
     for (const turn of this.active.values()) {
       const approval = turn.permissions.resolve(approvalId, decision, note)
@@ -282,6 +467,7 @@ export class AgentLoop {
 
   dispose(): void {
     this.stop()
+    this.stopBtw()
     this.active.clear()
     this.registries.clear()
   }
