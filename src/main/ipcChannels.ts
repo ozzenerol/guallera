@@ -39,6 +39,7 @@ export const ipcChannels = {
     event: 'agent:event',
     start: 'agent:start',
     stop: 'agent:stop',
+    steer: 'agent:steer',
     btw: 'agent:btw',
     stopBtw: 'agent:stop-btw',
     compact: 'agent:compact',

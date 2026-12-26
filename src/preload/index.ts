@@ -3,6 +3,8 @@ import type {
   AgentEvent,
   AgentStartInput,
   AgentStartResult,
+  AgentSteerInput,
+  AgentSteerResult,
   ApprovalDecision,
   BtwStartInput,
   BtwStartResult,
@@ -106,6 +108,7 @@ const api: GualleraAPI = {
   agent: {
     start: (input: AgentStartInput) => invoke<AgentStartResult>(ipcChannels.agent.start, input),
     stop: (conversationId?: string) => invoke<void>(ipcChannels.agent.stop, conversationId),
+    steer: (input: AgentSteerInput) => invoke<AgentSteerResult>(ipcChannels.agent.steer, input),
     btw: (input: BtwStartInput) => invoke<BtwStartResult>(ipcChannels.agent.btw, input),
     stopBtw: (btwId?: string) => invoke<void>(ipcChannels.agent.stopBtw, btwId),
     compact: (conversationId: string) => invoke(ipcChannels.agent.compact, conversationId),

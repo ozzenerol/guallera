@@ -26,14 +26,27 @@ export interface BtwState {
   error: string | null
 }
 
+export interface QueuedMessage {
+  id: string
+  conversationId: string
+  text: string
+  images: string[]
+  createdAt: number
+}
+
 interface AgentState {
   initialized: boolean
   runningConversationId: string | null
   changes: SnapshotChange[]
   btw: BtwState | null
+  queuedMessages: QueuedMessage[]
   initialize: () => void
   start: (input: AgentStartInput) => Promise<AgentStartResult | null>
   stop: () => Promise<void>
+  enqueueMessage: (conversationId: string, text: string, images?: string[]) => void
+  removeQueued: (id: string) => void
+  steerNow: (text: string, images?: string[], options?: { modelId?: string | null; rigId?: string | null }) => Promise<void>
+  sendNowQueued: (id: string, options?: { modelId?: string | null; rigId?: string | null }) => Promise<void>
   askBtw: (question: string) => Promise<void>
   stopBtw: () => Promise<void>
   dismissBtw: () => void
@@ -171,6 +184,41 @@ async function refreshConversation(conversationId: string): Promise<void> {
   }
 }
 
+async function dispatchNextQueued(conversationId: string): Promise<void> {
+  const api = getApi()
+  if (!api) return
+  const next = useAgentStore.getState().queuedMessages.find((item) => item.conversationId === conversationId)
+  if (!next) return
+  useAgentStore.setState((state) => ({
+    queuedMessages: state.queuedMessages.filter((item) => item.id !== next.id),
+  }))
+  try {
+    const data = useDataStore.getState()
+    const conversation = data.conversations.find((c) => c.id === conversationId)
+    const existingMessages = data.activeConversationId === conversationId
+      ? data.messages
+      : await api.messages.list(conversationId)
+    const turnIndex = existingMessages.reduce((latest, message) => Math.max(latest, message.turnIndex), -1) + 1
+    const created = await api.messages.create({
+      conversationId,
+      role: 'user',
+      content: { text: next.text, images: next.images },
+      turnIndex,
+      modelId: useUIStore.getState().modelId || null,
+      rigId: conversation?.orchestratorRig || 'rig-basalt-01',
+    })
+    if (useDataStore.getState().activeConversationId === conversationId) {
+      upsertMessage(created)
+    }
+    await useAgentStore.getState().start({
+      conversationId,
+      userMessageId: created.id,
+    })
+  } catch (error) {
+    useDataStore.setState({ error: errorMessage(error) })
+  }
+}
+
 function handleEvent(event: AgentEvent): void {
   const data = useDataStore.getState()
   if (event.type === 'btw:started' && event.btwId) {
@@ -251,6 +299,16 @@ function handleEvent(event: AgentEvent): void {
       useAgentStore.setState({ runningConversationId: null })
       useUIStore.setState({ isSending: false })
     }
+    if (event.type === 'turn:completed' && event.status === 'done') {
+      const hasQueued = useAgentStore.getState().queuedMessages.some(
+        (item) => item.conversationId === event.conversationId,
+      )
+      if (hasQueued) {
+        window.setTimeout(() => {
+          void dispatchNextQueued(event.conversationId)
+        }, 40)
+      }
+    }
   }
   if (event.conversationId !== data.activeConversationId) return
   switch (event.type) {
@@ -325,6 +383,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   runningConversationId: null,
   changes: [],
   btw: null,
+  queuedMessages: [],
 
   initialize: () => {
     if (get().initialized) return
@@ -374,6 +433,64 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     } catch (error) {
       useDataStore.setState({ error: errorMessage(error) })
     }
+  },
+
+  enqueueMessage: (conversationId, text, images = []) => {
+    const trimmed = text.trim()
+    if (!trimmed && images.length === 0) return
+    const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+    set((state) => ({
+      queuedMessages: [
+        ...state.queuedMessages,
+        { id, conversationId, text: trimmed, images, createdAt: Date.now() },
+      ],
+    }))
+  },
+
+  removeQueued: (id) => {
+    set((state) => ({
+      queuedMessages: state.queuedMessages.filter((item) => item.id !== id),
+    }))
+  },
+
+  steerNow: async (text, images = [], options) => {
+    const api = getApi()
+    const trimmed = text.trim()
+    if (!api || (!trimmed && images.length === 0)) return
+    const data = useDataStore.getState()
+    const conversationId = get().runningConversationId ?? data.activeConversationId
+    if (conversationId && get().runningConversationId === conversationId && api.agent.steer) {
+      try {
+        const result = await api.agent.steer({ conversationId, text: trimmed, images })
+        if (result.steered) return
+      } catch {
+        // Fall through to starting a normal turn if the active turn just finished.
+      }
+    }
+    const conversation = data.conversations.find((c) => c.id === data.activeConversationId)
+    const created = await data.sendMessage(
+      { text: trimmed, images },
+      {
+        modelId: options?.modelId ?? useUIStore.getState().modelId,
+        rigId: options?.rigId ?? conversation?.orchestratorRig ?? 'rig-basalt-01',
+      },
+    )
+    if (!created) return
+    await get().start({
+      conversationId: created.conversationId,
+      userMessageId: created.id,
+    })
+  },
+
+  sendNowQueued: async (id, options) => {
+    const item = get().queuedMessages.find((entry) => entry.id === id)
+    if (!item) return
+    set((state) => ({
+      queuedMessages: state.queuedMessages.filter((entry) => entry.id !== id),
+    }))
+    await get().steerNow(item.text, item.images, options)
   },
 
   askBtw: async (question) => {

@@ -6,6 +6,8 @@ import type {
   AgentEvent,
   AgentStartInput,
   AgentStartResult,
+  AgentSteerInput,
+  AgentSteerResult,
   ApprovalDecision,
   BtwStartInput,
   BtwStartResult,
@@ -45,6 +47,9 @@ interface ActiveTurn {
   userMessage: Message
   turnIndex: number
   controller: AbortController
+  roundController: AbortController | null
+  steeringInterrupt: boolean
+  steeringQueue: Array<{ text: string; images: string[] }>
   permissions: PermissionManager
   snapshots: SnapshotManager
   registry: ToolRegistry
@@ -128,6 +133,9 @@ export class AgentLoop {
       userMessage,
       turnIndex: userMessage.turnIndex,
       controller,
+      roundController: null,
+      steeringInterrupt: false,
+      steeringQueue: [],
       permissions: undefined as unknown as PermissionManager,
       snapshots,
       registry,
@@ -175,6 +183,9 @@ export class AgentLoop {
       ? [this.active.get(conversationId)].filter((turn): turn is ActiveTurn => turn !== undefined)
       : [...this.active.values()]
     for (const turn of turns) {
+      turn.steeringInterrupt = false
+      turn.steeringQueue.length = 0
+      turn.roundController?.abort()
       turn.controller.abort()
       turn.permissions.cancelAll()
       turn.registry.killAllProcesses()
@@ -184,6 +195,20 @@ export class AgentLoop {
     } else {
       this.registries.get(conversationId)?.killAllProcesses()
     }
+  }
+
+  steer(input: AgentSteerInput): AgentSteerResult {
+    const turn = this.active.get(input.conversationId)
+    const text = input.text.trim()
+    if (!turn || turn.finished || (!text && (!input.images || input.images.length === 0))) {
+      return { steered: false }
+    }
+    turn.steeringQueue.push({ text, images: input.images ?? [] })
+    if (turn.roundController && !turn.roundController.signal.aborted) {
+      turn.steeringInterrupt = true
+      turn.roundController.abort()
+    }
+    return { steered: true }
   }
 
   stopBtw(btwId?: string): void {
@@ -425,9 +450,25 @@ export class AgentLoop {
       })
       return { conversationId, compactedCount: 0, summary: existing.content.text, message: existing }
     }
-    const transcript = toCompact
+    const transcriptParts = toCompact
       .map((msg) => `[${msg.role} turn=${msg.turnIndex}]\n${msg.content.text.slice(0, 2000)}`)
-      .join('\n\n')
+    const workspace = workspaceForConversation(this.repositories, conversationId)
+    const activeChanges = (await new SnapshotManager(this.repositories, workspace)
+      .changes(conversationId))
+      .filter((c) => c.changed)
+    if (activeChanges.length > 0) {
+      const filesList = Array.from(new Set(activeChanges.map((c) => `${c.filePath} (${c.existedBefore ? 'modified' : 'created'})`)))
+      transcriptParts.push(`[Modified workspace files]\n${filesList.map((f) => `- ${f}`).join('\n')}`)
+    }
+    const lastPlanCall = [...toCompact]
+      .reverse()
+      .flatMap((m) => this.repositories.toolCalls.listForMessage(m.id).reverse())
+      .find((c) => c.name === 'update_plan')
+    const lastPlanSteps = (lastPlanCall?.result as { data?: { steps?: Array<{ title: string; status: string }> } } | null)?.data?.steps
+    if (lastPlanSteps && lastPlanSteps.length > 0) {
+      transcriptParts.push(`[Latest plan state]\n${lastPlanSteps.map((s) => `- [${s.status}] ${s.title}`).join('\n')}`)
+    }
+    const transcript = transcriptParts.join('\n\n')
     const controller = new AbortController()
     let target: LLMTarget
     try {
@@ -503,17 +544,44 @@ export class AgentLoop {
       target.modelId = turn.userMessage.modelId
     }
     turn.target = target
-    const [history, prefix] = await Promise.all([
+    const [history, prefix, enrichedUser] = await Promise.all([
       this.loadHistory(turn.conversation.id, turn.turnIndex),
       this.stablePrefix(turn.workspace, turn.registry),
+      expandMentionedFiles(turn.workspace, turn.userMessage.content.text),
     ])
     const messages: ChatMessage[] = [
       { role: 'system', content: prefix.system },
       ...history,
-      userToChat(turn.userMessage),
+      { role: 'user', content: { text: enrichedUser, images: turn.userMessage.content.images } },
     ]
     let assistant = this.repositories.messages.get(turn.currentMessageId)
     if (!assistant) throw new Error('Assistant message was not persisted')
+
+    const drainSteering = async (): Promise<boolean> => {
+      if (turn.steeringQueue.length === 0) return false
+      const items = turn.steeringQueue.splice(0, turn.steeringQueue.length)
+      for (const item of items) {
+        turn.turnIndex += 1
+        const persistedUser = this.repositories.messages.create({
+          conversationId: turn.conversation.id,
+          turnIndex: turn.turnIndex,
+          role: 'user',
+          content: { text: item.text, images: item.images },
+          modelId: turn.target.model,
+          rigId: turn.target.rigId,
+        })
+        this.emit({
+          type: 'message:updated',
+          conversationId: turn.conversation.id,
+          turnIndex: turn.turnIndex,
+          messageId: persistedUser.id,
+          message: persistedUser,
+        })
+        const enriched = await expandMentionedFiles(turn.workspace, item.text)
+        messages.push({ role: 'user', content: { text: enriched, images: item.images } })
+      }
+      return true
+    }
 
     const recentSignatures = new Map<string, { count: number; failures: number }>()
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
@@ -536,7 +604,21 @@ export class AgentLoop {
           message: assistant,
         })
       }
-      const response = await this.streamWithRetry(turn, assistant.id, messages, prefix.tools)
+      let response: Awaited<ReturnType<AgentLoop['streamWithRetry']>>
+      try {
+        response = await this.streamWithRetry(turn, assistant.id, messages, prefix.tools)
+      } catch (error) {
+        if (turn.steeringInterrupt && !turn.controller.signal.aborted) {
+          turn.steeringInterrupt = false
+          const partial = this.repositories.messages.get(assistant.id)
+          if (partial?.content.text.trim()) {
+            messages.push({ role: 'assistant', content: partial.content.text })
+          }
+          await drainSteering()
+          continue
+        }
+        throw error
+      }
       turn.controller.signal.throwIfAborted()
       const usage = response.usage
       const updated = this.repositories.messages.update(assistant.id, {
@@ -569,6 +651,9 @@ export class AgentLoop {
       }
       messages.push(assistantCall)
       if (response.toolCalls.length === 0) {
+        if (await drainSteering()) {
+          continue
+        }
         await turn.snapshots.refreshAfter(turn.conversation.id, turn.turnIndex)
         this.emitChanges(turn)
         if (usage.promptTokens != null && turn.target.contextSize > 0 && usage.promptTokens >= turn.target.contextSize * 0.8) {
@@ -701,12 +786,11 @@ export class AgentLoop {
         return toolToChat(callId, forModel)
       }
 
-      const allReadOnly = response.toolCalls.length > 1
-        && response.toolCalls.every((call) => {
-          const toolName = call.name || ''
-          return READ_ONLY_TOOLS.has(toolName) || toolName.startsWith('mcp__')
-        })
-      if (allReadOnly) {
+      const canParallelize = response.toolCalls.length > 1 && canRunBatchInParallel(
+        response.toolCalls,
+        turn.conversation.permissionMode,
+      )
+      if (canParallelize) {
         const toolMessages = await Promise.all(
           response.toolCalls.map((call, index) => executeCall(call, index)),
         )
@@ -716,6 +800,7 @@ export class AgentLoop {
           messages.push(await executeCall(call, index))
         }
       }
+      await drainSteering()
     }
     throw new Error(`Agent stopped after ${MAX_TOOL_ROUNDS} tool rounds`)
   }
@@ -729,11 +814,16 @@ export class AgentLoop {
     let lastError: unknown
     for (let attempt = 0; attempt <= STREAM_RETRY_DELAYS_MS.length; attempt += 1) {
       let emittedAny = false
+      const roundController = new AbortController()
+      turn.roundController = roundController
+      const onParentAbort = () => roundController.abort()
+      turn.controller.signal.addEventListener('abort', onParentAbort, { once: true })
+      if (turn.controller.signal.aborted) roundController.abort()
       try {
         return await this.llm.stream({
           messages,
           target: turn.target,
-          signal: turn.controller.signal,
+          signal: roundController.signal,
           tools,
           toolChoice: 'auto',
           onEvent: (event) => {
@@ -745,13 +835,16 @@ export class AgentLoop {
         })
       } catch (error) {
         lastError = error
-        if (emittedAny || turn.controller.signal.aborted || attempt >= STREAM_RETRY_DELAYS_MS.length) {
+        if (emittedAny || turn.controller.signal.aborted || turn.steeringInterrupt || attempt >= STREAM_RETRY_DELAYS_MS.length) {
           throw error
         }
         const msg = error instanceof Error ? error.message : String(error)
         const transient = /502|503|504|ECONNRESET|ECONNREFUSED|fetch failed|network|socket/i.test(msg)
         if (!transient) throw error
         await new Promise((resolve) => setTimeout(resolve, STREAM_RETRY_DELAYS_MS[attempt]))
+      } finally {
+        turn.controller.signal.removeEventListener('abort', onParentAbort)
+        if (turn.roundController === roundController) turn.roundController = null
       }
     }
     throw lastError
@@ -1062,8 +1155,14 @@ export class AgentLoop {
 
     let nextTitle = ''
     try {
+      // Protect single-slot Basalt KV cache: only run LLM auto-titling when utility routes to a different rig.
+      const utilityTarget = await this.llm.resolveTarget('utility')
+      if (utilityTarget.rigId === turn.target.rigId) {
+        this.autoTitled.add(turn.conversation.id)
+        return
+      }
       const response = await this.llm.stream({
-        role: 'utility',
+        target: utilityTarget,
         maxTokens: 28,
         temperature: 0.2,
         messages: [
@@ -1099,6 +1198,8 @@ export class AgentLoop {
   private async loadHistory(conversationId: string, turnIndex: number): Promise<ChatMessage[]> {
     const stored = this.repositories.messages.list(conversationId)
       .filter((message) => message.turnIndex < turnIndex)
+    const distinctTurns = Array.from(new Set(stored.map((m) => m.turnIndex))).sort((a, b) => a - b)
+    const pruneBeforeTurn = distinctTurns.length > 4 ? distinctTurns[distinctTurns.length - 4]! : -1
     const history: ChatMessage[] = []
     for (const message of stored) {
       if (message.role === 'user') {
@@ -1133,7 +1234,10 @@ export class AgentLoop {
           success: false,
           error: 'Tool call did not return a result',
         }
-        history.push(toolToChat(call.callId, result as ToolResult))
+        const pruned = message.turnIndex < pruneBeforeTurn
+          ? pruneOldToolResult(call, result as ToolResult)
+          : (result as ToolResult)
+        history.push(toolToChat(call.callId, pruned))
       }
     }
     return history
@@ -1277,6 +1381,79 @@ async function computeMtimeSignature(paths: string[]): Promise<string> {
     }
   }))
   return parts.join(':')
+}
+
+function canRunBatchInParallel(calls: ToolCallInit[], permissionMode: string): boolean {
+  const seenWritePaths = new Set<string>()
+  for (const call of calls) {
+    const name = call.name || ''
+    if (READ_ONLY_TOOLS.has(name) || name.startsWith('mcp__')) continue
+    if ((name === 'edit_file' || name === 'write_file') && permissionMode !== 'ask') {
+      const args = call.args !== undefined ? call.args : parseRawArguments(call.arguments ?? call.function?.arguments)
+      const record = args && typeof args === 'object' ? args as Record<string, unknown> : null
+      const filePath = typeof record?.path === 'string'
+        ? record.path.trim()
+        : typeof record?.file_path === 'string'
+          ? record.file_path.trim()
+          : ''
+      if (!filePath || seenWritePaths.has(filePath)) return false
+      seenWritePaths.add(filePath)
+      continue
+    }
+    return false
+  }
+  return true
+}
+
+function pruneOldToolResult(call: ToolCall, result: ToolResult): ToolResult {
+  const raw = typeof result.content === 'string' ? result.content : JSON.stringify(result)
+  if (raw.length <= 1200) return result
+  const args = call.args && typeof call.args === 'object' ? call.args as Record<string, unknown> : {}
+  const target = typeof args.path === 'string'
+    ? args.path
+    : typeof args.pattern === 'string'
+      ? args.pattern
+      : typeof args.command === 'string'
+        ? args.command.slice(0, 60)
+        : ''
+  const lines = raw.split('\n').length
+  return {
+    ...result,
+    content: `[trimmed earlier ${call.name}${target ? ` (${target})` : ''}: ${lines} lines / ${raw.length} chars — re-read if needed]`,
+  }
+}
+
+const MENTION_FILE_RE = /(?:^|\s)@([A-Za-z0-9_./-]+\.[A-Za-z0-9_-]+)/g
+const MAX_MENTION_FILES = 4
+const MAX_MENTION_BYTES = 8 * 1024
+
+async function expandMentionedFiles(workspace: Workspace, text: string): Promise<string> {
+  const matches = new Set<string>()
+  for (const match of text.matchAll(MENTION_FILE_RE)) {
+    const rel = match[1]?.replace(/^\.\//, '')
+    if (rel && !rel.includes('..')) matches.add(rel)
+    if (matches.size >= MAX_MENTION_FILES) break
+  }
+  if (matches.size === 0) return text
+  const root = resolve(workspace.rootPath)
+  const blocks: string[] = []
+  for (const rel of matches) {
+    const full = resolve(root, rel)
+    if (full !== root && !full.startsWith(`${root}/`)) continue
+    try {
+      const info = await stat(full)
+      if (!info.isFile() || info.size === 0 || info.size > 512 * 1024) continue
+      const buf = await readFile(full)
+      if (buf.includes(0)) continue
+      const body = buf.subarray(0, MAX_MENTION_BYTES).toString('utf8')
+      const truncated = buf.length > MAX_MENTION_BYTES ? '\n[... truncated at 8KB; use read_file for more ...]' : ''
+      blocks.push(`<referenced_file path="${rel}">\n${body}${truncated}\n</referenced_file>`)
+    } catch {
+      // Ignore non-existent paths mentioned in prose
+    }
+  }
+  if (blocks.length === 0) return text
+  return `${text}\n\n${blocks.join('\n\n')}`
 }
 
 async function readOptional(path: string): Promise<string | null> {

@@ -293,8 +293,17 @@ export async function runCommandTool(
 
   const stdoutDecoder = new StringDecoder('utf8')
   const stderrDecoder = new StringDecoder('utf8')
-  const stdout: OutputCollector = { parts: [], length: 0, truncated: false }
-  const stderr: OutputCollector = { parts: [], length: 0, truncated: false }
+  const HEAD_KEEP_BYTES = 2048
+  const TAIL_KEEP_BYTES = Math.max(4096, MAX_COMMAND_STREAM_BYTES - HEAD_KEEP_BYTES - 128)
+  interface HeadTailCollector {
+    head: Buffer[]
+    headLen: number
+    tail: Buffer[]
+    tailLen: number
+    truncated: boolean
+  }
+  const stdout: HeadTailCollector = { head: [], headLen: 0, tail: [], tailLen: 0, truncated: false }
+  const stderr: HeadTailCollector = { head: [], headLen: 0, tail: [], tailLen: 0, truncated: false }
   let timedOut = false
   let aborted = false
   let settled = false
@@ -305,22 +314,47 @@ export async function runCommandTool(
     resolveCompletion = resolvePromise
   })
 
-  const append = (collector: OutputCollector, value: Buffer): void => {
-    if (collector.length >= MAX_COMMAND_STREAM_BYTES) {
+  const append = (collector: HeadTailCollector, value: Buffer): void => {
+    if (!collector.truncated && collector.headLen + value.length <= MAX_COMMAND_STREAM_BYTES) {
+      collector.head.push(value)
+      collector.headLen += value.length
+      return
+    }
+    if (!collector.truncated) {
+      // Spill into head + rolling tail so compiler/test errors at the end are always preserved.
+      const combined = Buffer.concat([...collector.head, value])
+      collector.head = [combined.subarray(0, HEAD_KEEP_BYTES)]
+      collector.headLen = collector.head[0]!.length
+      const tailSlice = combined.subarray(Math.max(HEAD_KEEP_BYTES, combined.length - TAIL_KEEP_BYTES))
+      collector.tail = [Buffer.from(tailSlice)]
+      collector.tailLen = tailSlice.length
       collector.truncated = true
       return
     }
-    const part = value.subarray(0, MAX_COMMAND_STREAM_BYTES - collector.length)
-    collector.parts.push(part)
-    collector.length += part.length
-    if (part.length < value.length) {
-      collector.truncated = true
+    collector.tail.push(value)
+    collector.tailLen += value.length
+    if (collector.tailLen > TAIL_KEEP_BYTES * 2) {
+      const merged = Buffer.concat(collector.tail, collector.tailLen)
+      const trimmed = Buffer.from(merged.subarray(merged.length - TAIL_KEEP_BYTES))
+      collector.tail = [trimmed]
+      collector.tailLen = trimmed.length
     }
+  }
+  const finalizeCollector = (collector: HeadTailCollector): string => {
+    if (!collector.truncated) {
+      return truncateUtf8Buffer(Buffer.concat(collector.head, collector.headLen), MAX_COMMAND_STREAM_BYTES).toString('utf8')
+    }
+    const headStr = truncateUtf8Buffer(Buffer.concat(collector.head, collector.headLen), HEAD_KEEP_BYTES).toString('utf8')
+    const mergedTail = Buffer.concat(collector.tail, collector.tailLen)
+    const tailSlice = mergedTail.length > TAIL_KEEP_BYTES
+      ? mergedTail.subarray(mergedTail.length - TAIL_KEEP_BYTES)
+      : mergedTail
+    return `${headStr}\n\n[... middle output omitted; showing tail ...]\n\n${tailSlice.toString('utf8')}`
   }
   const emit = (
     stream: 'stdout' | 'stderr',
     value: string,
-    collector: OutputCollector,
+    collector: HeadTailCollector,
   ): void => {
     if (!value) {
       return
@@ -331,7 +365,7 @@ export async function runCommandTool(
     }
     notifyProcessCallback(context.onOutput, { processId: id, stream, data: bounded })
   }
-  const onData = (stream: 'stdout' | 'stderr', decoder: StringDecoder, collector: OutputCollector) => (
+  const onData = (stream: 'stdout' | 'stderr', decoder: StringDecoder, collector: HeadTailCollector) => (
     value: Buffer | string,
   ): void => {
     const buffer = Buffer.isBuffer(value) ? value : Buffer.from(value)
@@ -381,16 +415,14 @@ export async function runCommandTool(
     info.aborted = aborted
     processes.unregister(id)
     notifyProcessCallback(context.onProcessExited, cloneProcessInfo(info))
-    const stdoutBuffer = truncateUtf8Buffer(Buffer.concat(stdout.parts, stdout.length), MAX_COMMAND_STREAM_BYTES)
-    const stderrBuffer = truncateUtf8Buffer(Buffer.concat(stderr.parts, stderr.length), MAX_COMMAND_STREAM_BYTES)
     resolveCompletion({
       info: cloneProcessInfo(info),
       exitCode,
       signal,
       timedOut,
       aborted,
-      stdout: stdoutBuffer.toString('utf8'),
-      stderr: stderrBuffer.toString('utf8'),
+      stdout: finalizeCollector(stdout),
+      stderr: finalizeCollector(stderr),
       truncated: stdout.truncated || stderr.truncated,
       ...(spawnError ? { error: spawnError.message } : {}),
     })

@@ -5,6 +5,7 @@ import { Sidebar } from './components/Sidebar'
 import { Timeline } from './components/Timeline'
 import { BtwPanel } from './components/Timeline/BtwPanel'
 import { ReviewChangesBar } from './components/Timeline/ReviewChangesBar'
+import { QueueTray } from './components/Timeline/QueueTray'
 import { Composer } from './components/Composer'
 import { Inspector } from './components/Inspector'
 import { TerminalDrawer } from './components/TerminalDrawer'
@@ -102,6 +103,7 @@ export default function App() {
             <Timeline />
             <BtwPanel />
             <ReviewChangesBar />
+            <QueueTray />
             <Composer />
           </main>
           <Inspector />

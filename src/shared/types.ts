@@ -168,6 +168,16 @@ export interface AgentStartInput {
   userMessageId: string
 }
 
+export interface AgentSteerInput {
+  conversationId: string
+  text: string
+  images?: string[]
+}
+
+export interface AgentSteerResult {
+  steered: boolean
+}
+
 export interface BtwStartInput {
   conversationId: string | null
   workspaceId: string | null
@@ -331,6 +341,7 @@ export interface GualleraAPI {
   agent: {
     start: (input: AgentStartInput) => Promise<AgentStartResult>
     stop: (conversationId?: string) => Promise<void>
+    steer: (input: AgentSteerInput) => Promise<AgentSteerResult>
     btw: (input: BtwStartInput) => Promise<BtwStartResult>
     stopBtw: (btwId?: string) => Promise<void>
     compact: (conversationId: string) => Promise<CompactResult>

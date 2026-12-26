@@ -6,9 +6,11 @@ import {
   ChevronDown,
   FileCode2,
   ImagePlus,
+  ListPlus,
   ShieldCheck,
   Square,
   X,
+  Zap,
 } from 'lucide-react'
 import type { PermissionMode } from '../../shared/types'
 import { getApi } from '../lib/api'
@@ -166,7 +168,15 @@ export function Composer() {
   const startAgent = useAgentStore((state) => state.start)
   const stopAgent = useAgentStore((state) => state.stop)
   const askBtw = useAgentStore((state) => state.askBtw)
+  const enqueueMessage = useAgentStore((state) => state.enqueueMessage)
+  const steerNow = useAgentStore((state) => state.steerNow)
+  const sendNowQueued = useAgentStore((state) => state.sendNowQueued)
+  const queuedMessages = useAgentStore((state) => state.queuedMessages)
   const rigSnapshot = useRigsStore((state) => state.snapshot)
+
+  const queuedForActive = activeConversation
+    ? queuedMessages.filter((item) => item.conversationId === activeConversation.id)
+    : []
 
   const isGenericModel = (name: string | null | undefined): boolean => !name || /^(ckpt|default|model|local)$/i.test(name.trim())
   const liveModels = Array.from(new Set([
@@ -416,27 +426,90 @@ export function Composer() {
     if (activeConversation) void updateSettings(activeConversation.id, { permissionMode: mode })
   }
 
-  const send = async () => {
-    const rawText = text.trim()
+  const expandPromptShortcut = (rawText: string): string => {
+    if (rawText.startsWith('/agent ')) {
+      const task = rawText.slice(7).trim()
+      return `Delegate this task to a worker subagent using \`spawn_subagent\` and report back with the result:\n\n${task}`
+    }
+    if (rawText.startsWith('/plan ')) {
+      const goal = rawText.slice(6).trim()
+      return `Create a concise step-by-step plan using \`update_plan\` before making any edits:\n\n${goal}`
+    }
+    if (rawText === '/review') {
+      return 'Review the current uncommitted git diff (`git_status` and `git_diff`) for bugs, edge cases, type issues, and regressions.'
+    }
+    return rawText
+  }
+
+  const clearDraft = () => {
+    setSlashOpen(false)
+    setMentionMatch(null)
+    setModelOpen(false)
+    setPermissionOpen(false)
+    setText('')
+    setHistoryIndex(-1)
+    draftRef.current = ''
+    setAttachments([])
+  }
+
+  const handleBtwIfMatched = (rawText: string): boolean => {
     const btwMatch = /^\/btw(?:\s+([\s\S]+))?$/i.exec(rawText)
-    if (btwMatch) {
-      const question = (btwMatch[1] ?? '').trim()
-      if (!question) {
-        setText('/btw ')
-        textareaRef.current?.focus()
-        return
+    if (!btwMatch) return false
+    const question = (btwMatch[1] ?? '').trim()
+    if (!question) {
+      setText('/btw ')
+      textareaRef.current?.focus()
+      return true
+    }
+    clearDraft()
+    void askBtw(question)
+    return true
+  }
+
+  const queueCurrentDraft = () => {
+    const rawText = text.trim()
+    if (handleBtwIfMatched(rawText)) return
+    if (!rawText && attachments.length === 0) return
+    if (!activeConversation) return
+    const contentText = expandPromptShortcut(rawText)
+    const imageDataUrls = attachments.map((attachment) => attachment.dataUrl)
+    enqueueMessage(activeConversation.id, contentText, imageDataUrls)
+    clearDraft()
+  }
+
+  const sendNowAction = async () => {
+    const rawText = text.trim()
+    if (handleBtwIfMatched(rawText)) return
+    if (!rawText && attachments.length === 0) {
+      if (isSending && queuedForActive.length > 0) {
+        await sendNowQueued(queuedForActive[0]!.id, {
+          modelId: displayedModel,
+          rigId: activeConversation?.orchestratorRig || 'rig-basalt-01',
+        })
       }
-      setSlashOpen(false)
-      setMentionMatch(null)
-      setModelOpen(false)
-      setPermissionOpen(false)
-      setText('')
-      setHistoryIndex(-1)
-      draftRef.current = ''
-      void askBtw(question)
       return
     }
+    if (!isSending) {
+      await send()
+      return
+    }
+    const contentText = expandPromptShortcut(rawText)
+    const imageDataUrls = attachments.map((attachment) => attachment.dataUrl)
+    clearDraft()
+    await steerNow(contentText, imageDataUrls, {
+      modelId: displayedModel,
+      rigId: activeConversation?.orchestratorRig || 'rig-basalt-01',
+    })
+  }
+
+  const send = async () => {
+    const rawText = text.trim()
+    if (handleBtwIfMatched(rawText)) return
     if (isSending) {
+      if (rawText || attachments.length > 0) {
+        queueCurrentDraft()
+        return
+      }
       await stopAgent()
       setSending(false)
       return
@@ -466,16 +539,7 @@ export function Composer() {
       openSettings('general')
       return
     }
-    let contentText = rawText
-    if (rawText.startsWith('/agent ')) {
-      const task = rawText.slice(7).trim()
-      contentText = `Delegate this task to a worker subagent using \`spawn_subagent\` and report back with the result:\n\n${task}`
-    } else if (rawText.startsWith('/plan ')) {
-      const goal = rawText.slice(6).trim()
-      contentText = `Create a concise step-by-step plan using \`update_plan\` before making any edits:\n\n${goal}`
-    } else if (rawText === '/review') {
-      contentText = 'Review the current uncommitted git diff (`git_status` and `git_diff`) for bugs, edge cases, type issues, and regressions.'
-    }
+    const contentText = expandPromptShortcut(rawText)
     setSending(true)
     setSlashOpen(false)
     setMentionMatch(null)
@@ -586,11 +650,24 @@ export function Composer() {
       }
     }
 
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault()
+      if (slashOpen && filteredCommands.length > 0) {
+        const target = filteredCommands[slashIndex] ?? filteredCommands[0]
+        if (target) chooseCommand(target.command)
+      } else {
+        void sendNowAction()
+      }
+      return
+    }
+
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       if (slashOpen && filteredCommands.length > 0) {
         const target = filteredCommands[slashIndex] ?? filteredCommands[0]
         if (target) chooseCommand(target.command)
+      } else if (isSending) {
+        queueCurrentDraft()
       } else {
         void send()
       }
@@ -640,7 +717,11 @@ export function Composer() {
             onClick={(event) => syncPopovers(text, event.currentTarget.selectionStart)}
             onKeyDown={keyDown}
             onPaste={paste}
-            placeholder="Ask anything... (/btw side question, @ files, / commands)"
+            placeholder={
+              isSending
+                ? 'Type to queue (Enter) or send now (Ctrl+Enter)... (/btw side question)'
+                : 'Ask anything... (/btw side question, @ files, / commands)'
+            }
             aria-label="Message"
           />
 
@@ -777,18 +858,78 @@ export function Composer() {
               toneClass={contextClass}
             />
             {(() => {
+              const hasDraft = Boolean(text.trim() || attachments.length > 0)
               const isBtwDraft = /^\/btw\s+\S/i.test(text.trim())
-              const showStop = isSending && !isBtwDraft
+              if (isSending) {
+                return (
+                  <div className="composer-busy-actions">
+                    {isBtwDraft ? (
+                      <button
+                        type="button"
+                        className="send-button is-btw"
+                        title="Ask ephemeral side question (/btw)"
+                        aria-label="Ask side question"
+                        onClick={() => void send()}
+                      >
+                        <ArrowUp size={15} strokeWidth={2.35} />
+                      </button>
+                    ) : hasDraft ? (
+                      <>
+                        <button
+                          type="button"
+                          className="composer-queue-btn"
+                          title="Queue follow-up message (Enter)"
+                          onClick={queueCurrentDraft}
+                        >
+                          <ListPlus size={12} strokeWidth={1.85} />
+                          <span>Queue</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="composer-send-now"
+                          title="Interrupt and send now (Ctrl+Enter)"
+                          onClick={() => void sendNowAction()}
+                        >
+                          <Zap size={12} strokeWidth={2} />
+                          <span>Send now</span>
+                        </button>
+                      </>
+                    ) : queuedForActive.length > 0 ? (
+                      <button
+                        type="button"
+                        className="composer-send-now"
+                        title="Send top queued message now (Ctrl+Enter)"
+                        onClick={() => void sendNowAction()}
+                      >
+                        <Zap size={12} strokeWidth={2} />
+                        <span>Send now</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="send-button is-stop"
+                      title="Stop generation"
+                      aria-label="Stop generation"
+                      onClick={() => {
+                        void stopAgent()
+                        setSending(false)
+                      }}
+                    >
+                      <Square size={10} fill="currentColor" />
+                    </button>
+                  </div>
+                )
+              }
               return (
                 <button
                   type="button"
-                  className={cn('send-button', showStop && 'is-stop', isBtwDraft && 'is-btw')}
-                  title={showStop ? 'Stop generation' : isBtwDraft ? 'Ask ephemeral side question (/btw)' : 'Send message (Enter)'}
-                  aria-label={showStop ? 'Stop generation' : isBtwDraft ? 'Ask side question' : 'Send message'}
-                  disabled={!showStop && !text.trim() && attachments.length === 0}
+                  className={cn('send-button', isBtwDraft && 'is-btw')}
+                  title={isBtwDraft ? 'Ask ephemeral side question (/btw)' : 'Send message (Enter)'}
+                  aria-label={isBtwDraft ? 'Ask side question' : 'Send message'}
+                  disabled={!hasDraft}
                   onClick={() => void send()}
                 >
-                  {showStop ? <Square size={10} fill="currentColor" /> : <ArrowUp size={15} strokeWidth={2.35} />}
+                  <ArrowUp size={15} strokeWidth={2.35} />
                 </button>
               )
             })()}

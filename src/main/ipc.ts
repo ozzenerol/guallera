@@ -7,6 +7,7 @@ import {
 } from 'electron'
 import type {
   AgentStartInput,
+  AgentSteerInput,
   ApprovalDecision,
   BtwStartInput,
   ConversationSettings,
@@ -112,6 +113,7 @@ export function registerIpc({ repositories, sessionId, dbPath, rigManager, mcpMa
   }
   ipcMain.handle(ipcChannels.agent.start, (_event, input: AgentStartInput) => agentLoop().start(input))
   ipcMain.handle(ipcChannels.agent.stop, (_event, conversationId?: string) => agentLoop().stop(conversationId))
+  ipcMain.handle(ipcChannels.agent.steer, (_event, input: AgentSteerInput) => agentLoop().steer(input))
   ipcMain.handle(ipcChannels.agent.btw, (_event, input: BtwStartInput) => agentLoop().btw(input))
   ipcMain.handle(ipcChannels.agent.stopBtw, (_event, btwId?: string) => agentLoop().stopBtw(btwId))
   ipcMain.handle(ipcChannels.agent.compact, (_event, conversationId: string) => agentLoop().compact(conversationId))

@@ -248,15 +248,22 @@ export async function editFileTool(
   throwIfAborted(context.signal)
   const original = await readFile(filePath, 'utf8')
   const replacements = edits.map((edit) => {
-    const first = original.indexOf(edit.oldString)
-    if (first < 0) {
+    const exactFirst = original.indexOf(edit.oldString)
+    if (exactFirst >= 0) {
+      const exactSecond = original.indexOf(edit.oldString, exactFirst + 1)
+      if (exactSecond >= 0) {
+        throw new Error(`Edit source is ambiguous: ${JSON.stringify(edit.oldString)}`)
+      }
+      return { ...edit, start: exactFirst, end: exactFirst + edit.oldString.length }
+    }
+    const fuzzy = findUniqueTrimmedLineMatch(original, edit.oldString)
+    if (fuzzy === 'ambiguous') {
+      throw new Error(`Edit source is ambiguous (whitespace-trimmed match): ${JSON.stringify(edit.oldString)}`)
+    }
+    if (!fuzzy) {
       throw new Error(`Edit source was not found: ${JSON.stringify(edit.oldString)}`)
     }
-    const second = original.indexOf(edit.oldString, first + 1)
-    if (second >= 0) {
-      throw new Error(`Edit source is ambiguous: ${JSON.stringify(edit.oldString)}`)
-    }
-    return { ...edit, start: first, end: first + edit.oldString.length }
+    return { ...edit, start: fuzzy.start, end: fuzzy.end }
   })
   const ascending = [...replacements].sort((left, right) => left.start - right.start)
   for (let index = 1; index < ascending.length; index += 1) {
@@ -283,10 +290,80 @@ export async function editFileTool(
     editCount: edits.length,
     changed,
   }
+  const diffSnippet = changed ? buildCompactEditDiff(original, updated, data.relativePath) : ''
   return successResult(
-    changed ? `Applied ${edits.length} edit(s) to ${data.relativePath}` : `No changes to ${data.relativePath}`,
+    changed
+      ? `Applied ${edits.length} edit(s) to ${data.relativePath}${diffSnippet ? `\n${diffSnippet}` : ''}`
+      : `No changes to ${data.relativePath}`,
     data,
   )
+}
+
+function findUniqueTrimmedLineMatch(
+  source: string,
+  needle: string,
+): { start: number; end: number } | 'ambiguous' | null {
+  const needleLines = needle.replace(/\r\n/g, '\n').split('\n').map((l) => l.trim())
+  if (needleLines.length === 0 || needleLines.every((l) => l.length === 0)) return null
+  const srcLines: Array<{ text: string; start: number; end: number }> = []
+  let pos = 0
+  for (const raw of source.split('\n')) {
+    const end = pos + raw.length
+    srcLines.push({ text: raw.replace(/\r$/, '').trim(), start: pos, end })
+    pos = end + 1
+  }
+  if (needleLines.length > srcLines.length) return null
+  let found: { start: number; end: number } | null = null
+  for (let i = 0; i <= srcLines.length - needleLines.length; i += 1) {
+    let ok = true
+    for (let j = 0; j < needleLines.length; j += 1) {
+      if (srcLines[i + j]!.text !== needleLines[j]) {
+        ok = false
+        break
+      }
+    }
+    if (ok) {
+      if (found) return 'ambiguous'
+      found = { start: srcLines[i]!.start, end: srcLines[i + needleLines.length - 1]!.end }
+    }
+  }
+  return found
+}
+
+function buildCompactEditDiff(before: string, after: string, relativePath: string): string {
+  const a = before.split('\n')
+  const b = after.split('\n')
+  let prefix = 0
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix += 1
+  let suffix = 0
+  while (
+    suffix < a.length - prefix &&
+    suffix < b.length - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) {
+    suffix += 1
+  }
+  const removed = a.slice(prefix, a.length - suffix)
+  const added = b.slice(prefix, b.length - suffix)
+  if (removed.length === 0 && added.length === 0) return ''
+  const out: string[] = [`--- ${relativePath}`, `@@ -${prefix + 1},${removed.length} +${prefix + 1},${added.length} @@`]
+  const MAX_LINES = 36
+  let shown = 0
+  for (const line of removed) {
+    if (shown >= MAX_LINES) break
+    out.push(`-${line}`)
+    shown += 1
+  }
+  for (const line of added) {
+    if (shown >= MAX_LINES) break
+    out.push(`+${line}`)
+    shown += 1
+  }
+  const totalChanged = removed.length + added.length
+  if (totalChanged > MAX_LINES) {
+    out.push(`... (${totalChanged - MAX_LINES} more diff lines omitted)`)
+  }
+  return out.join('\n')
 }
 
 interface TextScan {
