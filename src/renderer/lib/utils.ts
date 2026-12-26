@@ -52,6 +52,17 @@ export function fileLanguageFromPath(path: string): string {
     sh: 'bash',
     yml: 'yaml',
     yaml: 'yaml',
+    toml: 'toml',
+    sql: 'sql',
+    go: 'go',
+    c: 'c',
+    h: 'c',
+    cpp: 'cpp',
+    cc: 'cpp',
+    hpp: 'cpp',
+    cu: 'cpp',
+    cuh: 'cpp',
+    iris: 'iris',
   }
   return (extension && languages[extension]) || 'text'
 }

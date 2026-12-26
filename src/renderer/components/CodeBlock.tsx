@@ -6,6 +6,7 @@ import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 import vesperTheme from '@shikijs/themes/vesper'
 import type { HighlighterCore, ThemedToken } from 'shiki/core'
 import { cn } from '../lib/utils'
+import { irisGrammar } from '../lib/irisGrammar'
 
 interface CodeBlockProps {
   code: string
@@ -32,10 +33,15 @@ const langAliases: Record<string, string> = {
   rs: 'rust',
   'c++': 'cpp',
   cc: 'cpp',
+  cu: 'cpp',
+  cuh: 'cpp',
+  hpp: 'cpp',
+  h: 'c',
   cs: 'csharp',
   kt: 'kotlin',
   rb: 'ruby',
   tf: 'terraform',
+  iris: 'iris',
 }
 
 const langLoaders: Record<string, () => Promise<{ default?: unknown }>> = {
@@ -57,6 +63,7 @@ const langLoaders: Record<string, () => Promise<{ default?: unknown }>> = {
   c: () => import('@shikijs/langs/c'),
   cpp: () => import('@shikijs/langs/cpp'),
   diff: () => import('@shikijs/langs/diff'),
+  iris: async () => ({ default: irisGrammar }),
 }
 
 let highlighterPromise: Promise<HighlighterCore> | null = null
