@@ -86,8 +86,13 @@ export function registerIpc({ repositories, sessionId, dbPath, rigManager, mcpMa
   })
   ipcMain.handle(
     ipcChannels.conversations.updateSettings,
-    (_event, id: string, settings: ConversationSettings) =>
-      repositories.conversations.updateSettings(id, settings),
+    (_event, id: string, settings: ConversationSettings) => {
+      const updated = repositories.conversations.updateSettings(id, settings)
+      if (settings.permissionMode !== undefined) {
+        agent?.updatePermissionMode(id, updated.permissionMode)
+      }
+      return updated
+    },
   )
 
   ipcMain.handle(ipcChannels.messages.list, (_event, conversationId: string) =>

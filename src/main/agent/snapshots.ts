@@ -130,11 +130,26 @@ export class SnapshotManager {
   async captureWorkspace(conversationId: string, turnIndex: number): Promise<void> {
     if (resolve(this.workspace.rootPath) === resolve(join(homedir(), 'projects'))) return
     const files = await listFiles(this.workspace.rootPath)
+    const existing = new Set(
+      this.repositories.fileSnapshots.listForTurn(conversationId, turnIndex).map((s) => s.filePath),
+    )
     for (let i = 0; i < files.length; i += 1) {
       const file = files[i]!
+      const filePath = this.relativePath(file)
+      if (existing.has(filePath)) continue
       const info = await stat(file).catch(() => null)
       if (info && info.size > MAX_SNAPSHOT_FILE_BYTES) continue
-      await this.capture(conversationId, turnIndex, file)
+      const absolute = insideRoot(this.workspace.rootPath, file)
+      const before = await readOptional(absolute)
+      this.repositories.fileSnapshots.create({
+        conversationId,
+        turnIndex,
+        filePath,
+        existedBefore: before !== null,
+        beforeContent: before,
+        afterContent: null,
+      })
+      existing.add(filePath)
       if (i % 25 === 24) await new Promise<void>((r) => setImmediate(r))
     }
   }
@@ -152,7 +167,9 @@ export class SnapshotManager {
   async refreshAfter(conversationId: string, turnIndex: number): Promise<void> {
     for (const snapshot of this.repositories.fileSnapshots.listForTurn(conversationId, turnIndex)) {
       const absolute = insideRoot(this.workspace.rootPath, snapshot.filePath)
-      this.repositories.fileSnapshots.updateAfter(snapshot.id, await readOptional(absolute))
+      const current = await readOptional(absolute)
+      if (equalBytes(asBuffer(snapshot.beforeContent), current)) continue
+      this.repositories.fileSnapshots.updateAfter(snapshot.id, current)
     }
   }
 

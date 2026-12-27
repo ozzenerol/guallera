@@ -26,7 +26,7 @@ export const schemaSql = `
     archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
     orchestrator_rig TEXT NOT NULL DEFAULT 'rig-basalt-01',
     worker_rig TEXT NOT NULL DEFAULT 'mac-splash-01',
-    permission_mode TEXT NOT NULL DEFAULT 'ask'
+    permission_mode TEXT NOT NULL DEFAULT 'full-auto'
       CHECK (permission_mode IN ('ask', 'auto-edit', 'full-auto')),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))

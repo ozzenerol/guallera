@@ -548,7 +548,7 @@ export function Composer() {
     let conversation = activeConversation
     if (!conversation && activeWorkspaceId) {
       conversation = await createConversation() || undefined
-      if (conversation && permissionMode !== 'ask') {
+      if (conversation && permissionMode !== 'full-auto') {
         await updateSettings(conversation.id, { permissionMode })
       }
     }
@@ -808,7 +808,7 @@ export function Composer() {
                 setModelOpen(false)
               }} aria-expanded={permissionOpen}>
                 <ShieldCheck size={13} strokeWidth={1.75} />
-                <span>{permissionOptions.find((option) => option.value === permissionMode)?.label || 'Ask'}</span>
+                <span>{permissionOptions.find((option) => option.value === permissionMode)?.label || 'Full auto'}</span>
                 <ChevronDown size={11} />
               </button>
               {permissionOpen && (

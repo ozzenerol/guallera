@@ -14,6 +14,7 @@ import type {
   CompactResult,
   Conversation,
   Message,
+  PermissionMode,
   PlanStep,
   ToolCall,
   Workspace,
@@ -392,6 +393,13 @@ export class AgentLoop {
     }
   }
 
+  updatePermissionMode(conversationId: string, mode: PermissionMode): void {
+    const turn = this.active.get(conversationId)
+    if (!turn) return
+    turn.conversation = { ...turn.conversation, permissionMode: mode }
+    turn.permissions.setMode(mode)
+  }
+
   respondApproval(approvalId: string, decision: ApprovalDecision, note?: string): ToolApproval | null {
     for (const turn of this.active.values()) {
       const approval = turn.permissions.resolve(approvalId, decision, note)
@@ -699,7 +707,11 @@ export class AgentLoop {
           return toolToChat(callId, result)
         }
 
-        if (name === 'run_command') {
+        const commandStr = name === 'run_command' && args && typeof args === 'object' && typeof (args as Record<string, unknown>).command === 'string'
+          ? (args as Record<string, unknown>).command as string
+          : ''
+        const skipSnapshot = name === 'run_command' && isReadOnlyShellCommand(commandStr)
+        if (name === 'run_command' && !skipSnapshot) {
           await turn.snapshots.captureWorkspace(turn.conversation.id, turn.turnIndex)
         }
         const startedAt = Date.now()
@@ -767,7 +779,7 @@ export class AgentLoop {
           durationMs,
         })
         this.emitTool(turn, assistant!.id, completed)
-        if (name === 'write_file' || name === 'edit_file' || name === 'run_command' || name === 'spawn_subagent') {
+        if ((name === 'write_file' || name === 'edit_file' || (name === 'run_command' && !skipSnapshot) || name === 'spawn_subagent')) {
           await turn.snapshots.refreshAfter(turn.conversation.id, turn.turnIndex)
           this.emitChanges(turn)
         }
@@ -1405,6 +1417,19 @@ async function computeMtimeSignature(paths: string[]): Promise<string> {
     }
   }))
   return parts.join(':')
+}
+
+function isReadOnlyShellCommand(command: string): boolean {
+  const trimmed = command.trim()
+  if (!trimmed) return true
+  if (/[><`]|\$\(|\btee\b|\bxargs\b|\bsed\s+-i\b|\brm\b|\bmv\b|\bcp\b|\bmkdir\b|\btouch\b|\bchmod\b|\bchown\b/.test(trimmed)) {
+    return false
+  }
+  const segments = trimmed.split(/\s*(?:&&|\|\||;|\|)\s*/).filter(Boolean)
+  if (segments.length === 0) return false
+  const readOnlyGit = /^git\s+(?:-C\s+\S+\s+)?(?:status|log|branch|remote|diff|show|rev-parse|describe|ls-files|ls-tree|shortlog|tag|config\s+--get|config\s+-l|config\s+--list)(?:\s|$)/
+  const readOnlyBin = /^(?:ls|ll|pwd|cat|head|tail|wc|grep|egrep|fgrep|rg|find|fd|which|type|stat|file|uname|ps|pgrep|df|du|free|env|printenv|echo|printf|nvidia-smi|whoami|id|date|tree|jq|sort|uniq|cut|awk|sed|tr)(?:\s|$)/
+  return segments.every((seg) => readOnlyGit.test(seg) || readOnlyBin.test(seg))
 }
 
 function canRunBatchInParallel(calls: ToolCallInit[], permissionMode: string): boolean {

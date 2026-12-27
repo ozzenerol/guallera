@@ -82,7 +82,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   selectedFilePath: null,
   selectedChangeId: null,
   modelId: 'Qwen4-35B-A3B-MXFP8',
-  permissionMode: 'ask',
+  permissionMode: 'full-auto',
   contextTokens: 0,
   contextLimit: 256 * 1024,
   attachments: [],

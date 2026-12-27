@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, screen } from 'electron'
 
 // Ensure GUI-launched macOS/Linux Electron inherits Homebrew and user-local binaries.
 if (process.platform !== 'win32') {
@@ -22,6 +22,8 @@ import { ipcChannels } from './ipcChannels'
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined
 
 const db = openDatabase()
+db.prepare("UPDATE tool_calls SET status = 'error', result_json = ? WHERE status = 'running'")
+  .run(JSON.stringify({ content: 'Interrupted by app restart', success: false, error: 'Interrupted by app restart' }))
 app.setName('guallera')
 if (process.platform === 'linux') {
   const linuxApp = app as unknown as { setDesktopName?: (name: string) => void }
@@ -76,11 +78,15 @@ ensureDefaultState(repositories)
 let mainWindow: BrowserWindow | null = null
 
 function createWindow(): void {
+  const workArea = screen.getPrimaryDisplay().workAreaSize
+  const width = Math.max(960, Math.min(1680, Math.round(workArea.width * 0.88)))
+  const height = Math.max(640, Math.min(980, Math.round(workArea.height * 0.88)))
   const window = new BrowserWindow({
-    width: 1280,
-    height: 720,
+    width,
+    height,
     minWidth: 960,
     minHeight: 640,
+    center: true,
     show: false,
     frame: false,
     title: 'Guallera',

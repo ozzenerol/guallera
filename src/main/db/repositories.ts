@@ -356,7 +356,7 @@ export class ConversationRepository {
       archived: false,
       orchestratorRig: input.orchestratorRig?.trim() || 'rig-basalt-01',
       workerRig: input.workerRig?.trim() || 'mac-splash-01',
-      permissionMode: input.permissionMode || 'ask',
+      permissionMode: input.permissionMode || 'full-auto',
       createdAt: timestamp,
       updatedAt: timestamp,
     }

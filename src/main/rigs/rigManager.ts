@@ -365,8 +365,7 @@ export class RigManager {
 
   async getSnapshot(): Promise<RigSnapshot> {
     await this.ready
-    const missingTelemetry = [...this.adapters.keys()].some((id) => !this.telemetry.has(id))
-    if (missingTelemetry) await this.poll(true)
+    await this.poll(true)
     return this.snapshot()
   }
 
@@ -386,7 +385,9 @@ export class RigManager {
   }
 
   async applyParams(rigId: string, params: RigRuntimeParams): Promise<string> {
-    return (await this.adapter(rigId)).applyParams(params)
+    const out = await (await this.adapter(rigId)).applyParams(params)
+    await this.poll(true)
+    return out
   }
 
   async lifecycle(rigId: string, action: RigLifecycleAction): Promise<string> {

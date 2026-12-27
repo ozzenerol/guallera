@@ -206,6 +206,7 @@ function RigCard({ rig, config }: { rig: RigTelemetry; config: RigConfig }) {
     setMessage(null)
     const output = await applyParams(rig.rigId, params)
     if (output) setMessage(output)
+    await loadControls(true)
   }
 
   const saveConnection = async () => {

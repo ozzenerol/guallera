@@ -186,14 +186,14 @@ export function generateBasaltScript(params: BasaltRuntimeParams): string {
   if (family === 'mistral5') {
     const spec = sanitized.drafter === 'off' ? '0' : '4'
     const vision = sanitized.vision === 'off' ? '' : '  --vision dynamic \\\n'
-    return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt"\nMODEL="\${MODEL:-${model}}"\nexec "$DIST/bin/basalt" serve "$MODEL" \\\n  --gpu 0 \\\n  --spec "\${SPEC:-${spec}}" \\\n  --max-context "\${CTX:-${context}}" \\\n  --kv "\${KV:-${kv}}" \\\n${vision}  --vram-reserve-mib "\${RESERVE:-128}" \\\n  --host "\${HOST:-0.0.0.0}" \\\n  --port "\${PORT:-8080}"\n`
+    return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt"\nMODEL="\${MODEL:-${model}}"\nexec "$DIST/bin/basalt" serve "$MODEL" \\\n  --gpu 0 \\\n  --spec "\${SPEC:-${spec}}" \\\n  --max-context "\${CTX:-${context}}" \\\n  --kv "\${KV:-${kv}}" \\\n${vision}  --vram-reserve-mib "\${RESERVE:-256}" \\\n  --host "\${HOST:-0.0.0.0}" \\\n  --port "\${PORT:-8080}"\n`
   }
   if (family === 'hy4flash') {
     const spec = sanitized.drafter === 'off' ? '0' : '8'
     const ple = sanitized.pleIo === 'ram' ? 'ram' : 'direct'
     const routeDefault = sanitized.routeTailSkip === 'off' ? '' : sanitized.routeTailSkip
     const visionLine = sanitized.vision === 'off' ? '' : '  --vision dynamic\n'
-    return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt"\nMODEL="\${MODEL:-${model}}"\nTS="\${TS-${routeDefault}}"\nARGS=(\n  "$MODEL"\n  --gpu 0\n  --spec "\${SPEC:-${spec}}"\n  --max-context "\${CTX:-${context}}"\n  --kv "\${KV:-${kv}}"\n  --ple-io "\${PLE:-${ple}}"\n${visionLine}  --vram-reserve-mib "\${RESERVE:-128}"\n  --host "\${HOST:-0.0.0.0}"\n  --port "\${PORT:-8080}"\n)\n[ -n "$TS" ] && ARGS+=(--route-tail-skip "$TS")\nexec "$DIST/bin/basalt" serve "\${ARGS[@]}"\n`
+    return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt"\nMODEL="\${MODEL:-${model}}"\nTS="\${TS-${routeDefault}}"\nARGS=(\n  "$MODEL"\n  --gpu 0\n  --spec "\${SPEC:-${spec}}"\n  --max-context "\${CTX:-${context}}"\n  --kv "\${KV:-${kv}}"\n  --ple-io "\${PLE:-${ple}}"\n${visionLine}  --vram-reserve-mib "\${RESERVE:-256}"\n  --host "\${HOST:-0.0.0.0}"\n  --port "\${PORT:-8080}"\n)\n[ -n "$TS" ] && ARGS+=(--route-tail-skip "$TS")\nexec "$DIST/bin/basalt" serve "\${ARGS[@]}"\n`
   }
 
   const drafterLine = `  --drafter "\${DRAFTER:-${sanitized.drafter}}"\n`

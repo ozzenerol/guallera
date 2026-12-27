@@ -82,7 +82,7 @@ export function approvalPreview(request: Pick<PermissionRequest, 'name' | 'args'
 }
 
 export class PermissionManager {
-  private readonly mode: PermissionMode
+  private mode: PermissionMode
   private readonly onRequest: (approval: ToolApproval) => void
   private readonly onResolved?: (approval: ToolApproval) => void
   private readonly pending = new Map<string, PendingApproval>()
@@ -120,6 +120,15 @@ export class PermissionManager {
       })
       this.onRequest(approval)
     })
+  }
+
+  setMode(mode: PermissionMode): void {
+    this.mode = mode
+    for (const [id, pending] of [...this.pending]) {
+      if (!requiresApproval(this.mode, pending.approval.name, pending.approval.args)) {
+        this.resolve(id, 'approved')
+      }
+    }
   }
 
   resolve(approvalId: string, decision: ApprovalDecision, note?: string): ToolApproval | null {

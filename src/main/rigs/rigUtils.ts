@@ -20,7 +20,16 @@ export interface ProcessOptions {
 export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>
 
 export function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message
+  if (error instanceof Error) {
+    const cause = (error as Error & { cause?: unknown }).cause
+    if (cause instanceof Error && cause.message && !error.message.includes(cause.message)) {
+      return `${error.message}: ${cause.message}`
+    }
+    if (typeof cause === 'string' && cause && !error.message.includes(cause)) {
+      return `${error.message}: ${cause}`
+    }
+    return error.message
+  }
   if (typeof error === 'string') return error
   return 'Unknown error'
 }
