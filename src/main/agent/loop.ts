@@ -36,7 +36,7 @@ import { SnapshotManager, workspaceForConversation } from './snapshots'
 import { ToolRegistry } from './tools'
 import type { ToolContext, ToolPlanStep, ToolResult } from './tools'
 
-const MAX_TOOL_ROUNDS = 40
+const MAX_TOOL_ROUNDS = 200
 const MAX_OUTPUT_CHARS = 32 * 1024
 const MAX_TOOL_RESULT_CHARS = 24 * 1024
 const READ_ONLY_TOOLS = new Set(['read_file', 'glob', 'grep', 'git_status', 'git_diff', 'web_search'])

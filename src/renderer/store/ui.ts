@@ -81,7 +81,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   settingsSection: 'general',
   selectedFilePath: null,
   selectedChangeId: null,
-  modelId: 'Qwen4-35B-A3B-MXFP8',
+  modelId: 'Qwen3.8-FN-NVFP4-DQ6_K',
   permissionMode: 'full-auto',
   contextTokens: 0,
   contextLimit: 256 * 1024,

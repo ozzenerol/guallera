@@ -53,6 +53,7 @@ export function basaltFamily(modelPath: string): BasaltModelFamily {
   const lower = modelPath.toLowerCase()
   if (/nemochonk|mistral5|mistral-5/.test(lower)) return 'mistral5'
   if (/hy4|hy_v4/.test(lower)) return 'hy4flash'
+  if (/flash-next|flashnext|qwen3\.8-fn|qwen38-fn/.test(lower)) return 'flashnext'
   return 'qwen4'
 }
 
@@ -92,6 +93,20 @@ export function sanitizeBasaltParams(params: BasaltRuntimeParams): BasaltRuntime
       contextLength,
       kvCacheFormat,
       drafter: params.drafter === 'off' ? 'off' : 'dfly2',
+      pleIo: params.pleIo === 'ram' ? 'ram' : 'direct',
+      routeTailSkip: safeRouteTailSkip(params.routeTailSkip),
+      vision: params.vision === 'off' ? 'off' : 'dynamic',
+    }
+  }
+  if (family === 'flashnext') {
+    const kvCacheFormat = QWEN_KV_FORMATS.includes(params.kvCacheFormat as (typeof QWEN_KV_FORMATS)[number])
+      ? params.kvCacheFormat
+      : 'int8'
+    return {
+      modelPath,
+      contextLength,
+      kvCacheFormat,
+      drafter: params.drafter === 'off' || params.drafter === 'dflash2' ? params.drafter : 'mtp',
       pleIo: params.pleIo === 'ram' ? 'ram' : 'direct',
       routeTailSkip: safeRouteTailSkip(params.routeTailSkip),
       vision: params.vision === 'off' ? 'off' : 'dynamic',
@@ -154,23 +169,29 @@ export function parseBasaltScript(
         ? HY4_KV_FORMATS.includes(kv as (typeof HY4_KV_FORMATS)[number])
           ? kv as (typeof HY4_KV_FORMATS)[number]
           : 'fp16'
-        : QWEN_KV_FORMATS.includes(kv as (typeof QWEN_KV_FORMATS)[number])
-          ? kv as (typeof QWEN_KV_FORMATS)[number]
-          : 'nvfp4',
+        : family === 'flashnext'
+          ? QWEN_KV_FORMATS.includes(kv as (typeof QWEN_KV_FORMATS)[number])
+            ? kv as (typeof QWEN_KV_FORMATS)[number]
+            : 'int8'
+          : QWEN_KV_FORMATS.includes(kv as (typeof QWEN_KV_FORMATS)[number])
+            ? kv as (typeof QWEN_KV_FORMATS)[number]
+            : 'nvfp4',
     drafter: family === 'mistral5'
       ? spec === '0' ? 'off' : 'mtp'
       : family === 'hy4flash'
         ? spec === '0' ? 'off' : 'dfly2'
-        : drafter === 'off' || drafter === 'mtp' ? drafter : spec === '0' ? 'off' : 'dflash2',
+        : family === 'flashnext'
+          ? drafter === 'dflash2' ? 'dflash2' : spec === '0' || drafter === 'off' ? 'off' : 'mtp'
+          : drafter === 'off' || drafter === 'mtp' ? drafter : spec === '0' ? 'off' : 'dflash2',
     pleIo: family === 'mistral5'
       ? 'off'
-      : family === 'hy4flash'
+      : family === 'hy4flash' || family === 'flashnext'
         ? ple === 'ram' ? 'ram' : 'direct'
         : ple === 'direct' ? 'direct' : 'ram',
     routeTailSkip: family === 'mistral5' ? 'off' : safeRouteTailSkip(routeTailSkip),
     vision: family === 'mistral5' && !/ud-q8_k_xl/i.test(modelPath)
       ? 'dynamic'
-      : family === 'hy4flash'
+      : family === 'hy4flash' || family === 'flashnext'
         ? 'dynamic'
         : 'off',
   }
@@ -194,6 +215,16 @@ export function generateBasaltScript(params: BasaltRuntimeParams): string {
     const routeDefault = sanitized.routeTailSkip === 'off' ? '' : sanitized.routeTailSkip
     const visionLine = sanitized.vision === 'off' ? '' : '  --vision dynamic\n'
     return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt"\nMODEL="\${MODEL:-${model}}"\nTS="\${TS-${routeDefault}}"\nARGS=(\n  "$MODEL"\n  --gpu 0\n  --spec "\${SPEC:-${spec}}"\n  --max-context "\${CTX:-${context}}"\n  --kv "\${KV:-${kv}}"\n  --ple-io "\${PLE:-${ple}}"\n${visionLine}  --vram-reserve-mib "\${RESERVE:-256}"\n  --host "\${HOST:-0.0.0.0}"\n  --port "\${PORT:-8080}"\n)\n[ -n "$TS" ] && ARGS+=(--route-tail-skip "$TS")\nexec "$DIST/bin/basalt" serve "\${ARGS[@]}"\n`
+  }
+
+  if (family === 'flashnext') {
+    const ple = sanitized.pleIo === 'ram' ? 'ram' : 'direct'
+    const routeDefault = sanitized.routeTailSkip === 'off' ? '' : sanitized.routeTailSkip
+    const visionLine = sanitized.vision === 'off' ? '' : '  --vision dynamic\n'
+    const draftLine = sanitized.drafter === 'dflash2'
+      ? '  --drafter "${DRAFTER:-dflash2}"\n'
+      : `  --spec "\${SPEC:-${sanitized.drafter === 'off' ? '0' : '8'}}"\n`
+    return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt"\nMODEL="\${MODEL:-${model}}"\nTS="\${TS-${routeDefault}}"\nARGS=(\n  "$MODEL"\n  --gpu 0\n${draftLine}  --max-context "\${CTX:-${context}}"\n  --kv "\${KV:-${kv}}"\n  --ple-io "\${PLE:-${ple}}"\n${visionLine}  --vram-reserve-mib "\${RESERVE:-256}"\n  --host "\${HOST:-0.0.0.0}"\n  --port "\${PORT:-8080}"\n)\n[ -n "$TS" ] && ARGS+=(--route-tail-skip "$TS")\nexec "$DIST/bin/basalt" serve "\${ARGS[@]}"\n`
   }
 
   const drafterLine = `  --drafter "\${DRAFTER:-${sanitized.drafter}}"\n`
@@ -528,7 +559,7 @@ export class BasaltAdapter {
   }
 
   private defaultModelPath(): string {
-    return join(this.modelsDir, 'qwen4-basalt', 'Qwen4-35B-A3B-MXFP8.basalt')
+    return join(this.modelsDir, 'qwen-flash-next-nvfp4', 'Qwen3.8-FN-NVFP4-DQ6_K.basalt')
   }
 
   private async defaultParams(): Promise<BasaltRuntimeParams> {
@@ -536,10 +567,10 @@ export class BasaltAdapter {
     const family = basaltFamily(modelPath)
     return sanitizeBasaltParams({
       modelPath,
-      contextLength: 262_144,
-      kvCacheFormat: family === 'mistral5' ? 'fp8' : family === 'hy4flash' ? 'fp16' : 'nvfp4',
-      drafter: family === 'mistral5' ? 'mtp' : family === 'hy4flash' ? 'dfly2' : 'dflash2',
-      pleIo: family === 'mistral5' ? 'off' : family === 'hy4flash' ? 'direct' : 'ram',
+      contextLength: family === 'flashnext' ? 131_072 : 262_144,
+      kvCacheFormat: family === 'mistral5' ? 'fp8' : family === 'hy4flash' ? 'fp16' : family === 'flashnext' ? 'int8' : 'nvfp4',
+      drafter: family === 'mistral5' || family === 'flashnext' ? 'mtp' : family === 'hy4flash' ? 'dfly2' : 'dflash2',
+      pleIo: family === 'mistral5' ? 'off' : family === 'hy4flash' || family === 'flashnext' ? 'direct' : 'ram',
       routeTailSkip: 'off',
     })
   }

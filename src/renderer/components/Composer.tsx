@@ -22,8 +22,8 @@ import type { ImageAttachment } from '../store/ui'
 import { clamp, cn, formatTokenCount } from '../lib/utils'
 
 const fallbackModelOptions = [
+  'Qwen3.8-FN-NVFP4-DQ6_K',
   'NemoChonk-Nano-95B-A7B-Heretic',
-  'Qwen4-35B-A3B-MXFP8',
   'Muse-Glimmer-1.5-30B Q8_0',
 ]
 
