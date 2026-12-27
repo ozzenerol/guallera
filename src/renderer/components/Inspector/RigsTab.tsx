@@ -101,16 +101,23 @@ function PercentageBar({ label, value, detail }: { label: string; value: number 
   )
 }
 
+function detectBasaltFamily(modelPath: string): 'mistral5' | 'hy4flash' | 'qwen4' {
+  const lower = modelPath.toLowerCase()
+  if (/nemochonk|mistral5|mistral-5/.test(lower)) return 'mistral5'
+  if (/hy4|hy_v4/.test(lower)) return 'hy4flash'
+  return 'qwen4'
+}
+
 function fallbackParams(rig: RigTelemetry): RigRuntimeParams | null {
   if (rig.rigId === 'rig-basalt-01') {
     const modelPath = rig.activeModelId ?? ''
-    const mistral = /nemochonk|mistral5/i.test(modelPath)
+    const family = detectBasaltFamily(modelPath)
     return {
       modelPath,
       contextLength: rig.contextSize || 262144,
-      kvCacheFormat: mistral ? 'fp8' : 'nvfp4',
-      drafter: mistral ? 'mtp' : 'dflash2',
-      pleIo: mistral ? 'off' : 'ram',
+      kvCacheFormat: family === 'mistral5' ? 'fp8' : family === 'hy4flash' ? 'fp16' : 'nvfp4',
+      drafter: family === 'mistral5' ? 'mtp' : family === 'hy4flash' ? 'dfly2' : 'dflash2',
+      pleIo: family === 'mistral5' ? 'off' : family === 'hy4flash' ? 'direct' : 'ram',
       routeTailSkip: 'off',
     }
   }
@@ -171,7 +178,18 @@ function RigCard({ rig, config }: { rig: RigTelemetry; config: RigConfig }) {
   }, [isMac, config.mac.endpoint, config.mac.sshTarget, config.mac.sshKeyPath])
 
   const updateBasalt = (patch: Partial<BasaltRuntimeParams>) => {
-    setParams((current) => current && 'modelPath' in current ? { ...current, ...patch } : current)
+    setParams((current) => {
+      if (!current || !('modelPath' in current)) return current
+      const next = { ...current, ...patch }
+      if (patch.modelPath && detectBasaltFamily(patch.modelPath) !== detectBasaltFamily(current.modelPath)) {
+        const nextFamily = detectBasaltFamily(patch.modelPath)
+        next.kvCacheFormat = nextFamily === 'mistral5' ? 'fp8' : nextFamily === 'hy4flash' ? 'fp16' : 'nvfp4'
+        next.drafter = nextFamily === 'mistral5' ? 'mtp' : nextFamily === 'hy4flash' ? 'dfly2' : 'dflash2'
+        next.pleIo = nextFamily === 'mistral5' ? 'off' : nextFamily === 'hy4flash' ? 'direct' : 'ram'
+        if (nextFamily === 'mistral5') next.routeTailSkip = 'off'
+      }
+      return next
+    })
   }
   const updateMac = (patch: Partial<MacSplashRuntimeParams>) => {
     setParams((current) => current && 'model' in current ? { ...current, ...patch } : current)
@@ -202,7 +220,7 @@ function RigCard({ rig, config }: { rig: RigTelemetry; config: RigConfig }) {
     .map((role) => roleLabels[role])
   const basaltParams = params && 'modelPath' in params ? params : null
   const macParams = params && 'model' in params ? params : null
-  const family = basaltParams && /nemochonk|mistral5/i.test(basaltParams.modelPath) ? 'mistral5' : 'qwen4'
+  const family = basaltParams ? detectBasaltFamily(basaltParams.modelPath) : 'qwen4'
   const legacyVision = basaltParams?.modelPath.toLowerCase().includes('ud-q8_k_xl') ?? false
   const busyKey = `lifecycle:${rig.rigId}`
   const paramsBusy = busy[`params:${rig.rigId}`] === true
@@ -261,13 +279,16 @@ function RigCard({ rig, config }: { rig: RigTelemetry; config: RigConfig }) {
             </select></label>
             <div className="rig-field-row">
               <label className="rig-field"><span>Context</span><select value={basaltParams.contextLength} onChange={(event) => updateBasalt({ contextLength: Number(event.target.value) })}>{basaltContexts.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-              <label className="rig-field"><span>KV cache</span><select value={basaltParams.kvCacheFormat} onChange={(event) => updateBasalt({ kvCacheFormat: event.target.value as BasaltRuntimeParams['kvCacheFormat'] })}>{(family === 'mistral5' ? ['fp8', 'int8'] : ['nvfp4', 'int8', 'fp16', 'k8v4', 'k8v5']).map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
+              <label className="rig-field"><span>KV cache</span><select value={basaltParams.kvCacheFormat} onChange={(event) => updateBasalt({ kvCacheFormat: event.target.value as BasaltRuntimeParams['kvCacheFormat'] })}>{(family === 'mistral5' ? ['fp8', 'int8'] : family === 'hy4flash' ? ['fp16', 'int8', 'fp8', 'nvfp4'] : ['nvfp4', 'int8', 'fp16', 'k8v4', 'k8v5']).map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
             </div>
             <div className="rig-field-row">
-              <label className="rig-field"><span>Speculation</span><select value={basaltParams.drafter} onChange={(event) => updateBasalt({ drafter: event.target.value as BasaltRuntimeParams['drafter'] })}>{(family === 'mistral5' ? ['off', 'mtp'] : ['off', 'dflash2', 'mtp']).map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
+              <label className="rig-field"><span>Speculation</span><select value={basaltParams.drafter} onChange={(event) => updateBasalt({ drafter: event.target.value as BasaltRuntimeParams['drafter'] })}>{(family === 'mistral5' ? ['off', 'mtp'] : family === 'hy4flash' ? ['dfly2', 'off'] : ['off', 'dflash2', 'mtp']).map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
               <label className="rig-field"><span>Route tail skip</span><input value={family === 'mistral5' ? 'off' : basaltParams.routeTailSkip} disabled={family === 'mistral5'} onChange={(event) => updateBasalt({ routeTailSkip: event.target.value })} placeholder="off" /></label>
             </div>
-            <div className="rig-flag-note">{family === 'mistral5' ? `Mistral5 / NemoChonk: --spec ${basaltParams.drafter === 'off' ? '0' : '4'}; no drafter, PLE, or route-tail flag.` : 'Qwen4: FP8 is replaced with NVFP4; PLE uses RAM; speculation can be dflash2, mtp, or off.'}{family === 'mistral5' && (legacyVision ? ' Legacy UD-Q8_K_XL pack omits dynamic vision.' : ' Dynamic vision is enabled for this pack.')}</div>
+            {family === 'hy4flash' && (
+              <label className="rig-field"><span>PLE I/O (Engram table)</span><select value={basaltParams.pleIo === 'ram' ? 'ram' : 'direct'} onChange={(event) => updateBasalt({ pleIo: event.target.value as BasaltRuntimeParams['pleIo'] })}><option value="direct">direct (SSD · default)</option><option value="ram">ram (needs 137+ GiB)</option></select></label>
+            )}
+            <div className="rig-flag-note">{family === 'mistral5' ? `Mistral5 / NemoChonk: --spec ${basaltParams.drafter === 'off' ? '0' : '4'}; no drafter, PLE, or route-tail flag.` : family === 'hy4flash' ? `Hy4.1-flash: DFly2.1 --spec ${basaltParams.drafter === 'off' ? '0' : '8'}; --ple-io ${basaltParams.pleIo === 'ram' ? 'ram' : 'direct'}; --vision dynamic.` : 'Qwen4: FP8 is replaced with NVFP4; PLE uses RAM; speculation can be dflash2, mtp, or off.'}{family === 'mistral5' && (legacyVision ? ' Legacy UD-Q8_K_XL pack omits dynamic vision.' : ' Dynamic vision is enabled for this pack.')}</div>
           </>
         )}
         {!loading && macParams && (

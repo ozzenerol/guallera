@@ -1274,6 +1274,14 @@ export class LLMClient {
     if (!rawEndpoint) throw new Error(`No endpoint configured for rig ${binding.rigId}`)
     const endpoint = normalizeBaseUrl(rawEndpoint)
     let model = firstString(binding.modelId, this.options.model, telemetry?.activeModelId, telemetry?.activeModel)
+    // Validate configured model against live /v1/models on local OpenAI-compatible rigs so stale aliases (e.g. "q8") never 404.
+    if (protocol === 'openai' && (binding.rigId === 'mac-splash-01' || binding.rigId === 'rig-basalt-01')) {
+      const served = await this.listServedModelIds(endpoint, signal)
+      if (served.length > 0 && (!model || !served.includes(model))) {
+        const preferredLive = firstString(telemetry?.activeModelId, telemetry?.activeModel)
+        model = (preferredLive && served.includes(preferredLive)) ? preferredLive : served[0]!
+      }
+    }
     if (!model) model = await this.fallbackModel(binding.rigId, signal)
     if (!model) throw new Error(`No model available for rig ${binding.rigId}`)
     const apiKey = protocol === 'anthropic'
@@ -1303,6 +1311,35 @@ export class LLMClient {
       target.supportsVision = this.options.supportsVision(target)
     }
     return target
+  }
+
+  private async listServedModelIds(endpoint: string, signal?: AbortSignal): Promise<string[]> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 1800)
+    const onParentAbort = () => controller.abort()
+    signal?.addEventListener('abort', onParentAbort, { once: true })
+    try {
+      const modelsUrl = endpoint.endsWith('/v1') ? `${endpoint}/models` : `${endpoint}/v1/models`
+      const response = await this.fetcher(modelsUrl, {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        signal: controller.signal,
+      })
+      if (!response.ok) return []
+      const payload = asRecord(parseJson(await response.text()))
+      const dataList = asArray(payload?.data)
+      const ids: string[] = []
+      for (const entry of dataList) {
+        const id = firstString(asRecord(entry)?.id)
+        if (id) ids.push(id)
+      }
+      return ids
+    } catch {
+      return []
+    } finally {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onParentAbort)
+    }
   }
 
   private async fallbackModel(rigId: string, signal?: AbortSignal): Promise<string | null> {

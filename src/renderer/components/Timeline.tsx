@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDown, FolderSearch, GitBranch, Play, Plug } from 'lucide-react'
+import type { MouseEvent } from 'react'
+import { ArrowDown, Check, Copy, FileText, FolderSearch, GitBranch, Play, Plug } from 'lucide-react'
 import { useDataStore } from '../store/data'
 import { useAgentStore } from '../store/agent'
 import { useRigsStore } from '../store/rigs'
 import { useUIStore } from '../store/ui'
 import { cn } from '../lib/utils'
+import { copyConversationContent, copyToClipboard } from '../lib/chatExport'
+import { ContextMenu } from './ContextMenu'
+import type { ContextMenuItem } from './ContextMenu'
 import { GualleraLogo } from './GualleraLogo'
 import { MessageList } from './Timeline/MessageList'
 import type { TimelineMessage } from './Timeline/MessageList'
@@ -50,6 +54,73 @@ export function Timeline() {
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickBottomRef = useRef(true)
   const [showJumpDown, setShowJumpDown] = useState(false)
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; selection: string } | null>(null)
+  const [copyToast, setCopyToast] = useState<string | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
+
+  const showToast = (label: string) => {
+    setCopyToast(label)
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setCopyToast(null), 1600)
+  }
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+  }, [])
+
+  const onTimelineContextMenu = (event: MouseEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement | null
+    if (target?.closest('input, textarea')) return
+    const selection = window.getSelection()?.toString() ?? ''
+    if (!selection.trim() && messages.length === 0) return
+    event.preventDefault()
+    setCtxMenu({ x: event.clientX, y: event.clientY, selection })
+  }
+
+  const copyChat = async (includeThoughtsAndTools: boolean) => {
+    const targetConv = activeConversation ?? { id: activeConversationId ?? 'chat', title: 'Conversation' }
+    const res = await copyConversationContent(
+      targetConv,
+      messages,
+      targetConv.id,
+      { includeThoughtsAndTools },
+    )
+    if (res.ok) {
+      showToast(includeThoughtsAndTools ? 'Copied full chat with thoughts & tools' : 'Copied entire chat')
+    }
+  }
+
+  const contextMenuItems: ContextMenuItem[] = ctxMenu ? [
+    ...(ctxMenu.selection.trim()
+      ? [
+          {
+            id: 'copy-selection',
+            label: 'Copy selection',
+            icon: <Copy size={13} strokeWidth={1.75} />,
+            onSelect: () => {
+              void copyToClipboard(ctxMenu.selection).then((ok) => {
+                if (ok) showToast('Copied selection')
+              })
+            },
+          },
+          { type: 'separator' as const, id: 'sep-sel' },
+        ]
+      : []),
+    {
+      id: 'copy-chat',
+      label: 'Copy entire chat',
+      icon: <Copy size={13} strokeWidth={1.75} />,
+      disabled: messages.length === 0,
+      onSelect: () => { void copyChat(false) },
+    },
+    {
+      id: 'copy-chat-full',
+      label: 'Copy entire chat (with thoughts & tools)',
+      icon: <FileText size={13} strokeWidth={1.75} />,
+      disabled: messages.length === 0,
+      onSelect: () => { void copyChat(true) },
+    },
+  ] : []
 
   const pcRig = snapshot?.rigs.find((r) => r.rigId === (activeConversation?.orchestratorRig || 'rig-basalt-01'))
   const liveModel = (pcRig?.activeModel && !/^(ckpt|default|model)$/i.test(pcRig.activeModel))
@@ -111,8 +182,18 @@ export function Timeline() {
   const steps = latestSteps?.steps || []
 
   return (
-    <section className="timeline-pane" aria-label="Conversation timeline">
+    <section
+      className="timeline-pane"
+      aria-label="Conversation timeline"
+      onContextMenu={onTimelineContextMenu}
+    >
       {steps.length > 0 && <StepStrip steps={steps} />}
+      {copyToast && (
+        <div className="copy-toast" role="status" aria-live="polite">
+          <Check size={12} strokeWidth={2.2} />
+          <span>{copyToast}</span>
+        </div>
+      )}
       <div className="timeline-scroll" ref={scrollRef} onScroll={handleScroll}>
         <div className="timeline-content">
           {error && <div className="inline-error" role="alert">{error}</div>}
@@ -159,6 +240,14 @@ export function Timeline() {
         >
           <ArrowDown size={15} strokeWidth={2} />
         </button>
+      )}
+      {ctxMenu && (
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          items={contextMenuItems}
+          onClose={() => setCtxMenu(null)}
+        />
       )}
     </section>
   )

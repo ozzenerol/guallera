@@ -989,7 +989,30 @@ export class AgentLoop {
   ): Promise<ToolResult> {
     const snapshot = await this.rigManager.getSnapshot()
     const workerBinding = resolveRoleBinding(snapshot.config, 'worker', snapshot.rigs)
-    const targetRig = request.targetRig || turn.conversation.workerRig || workerBinding.rigId
+    const orchestratorBinding = resolveRoleBinding(snapshot.config, 'orchestrator', snapshot.rigs)
+    const utilityBinding = resolveRoleBinding(snapshot.config, 'utility', snapshot.rigs)
+
+    const resolveTargetRigAlias = (raw: string | undefined): string => {
+      const normalized = raw?.trim().toLowerCase()
+      if (!normalized || normalized === 'worker' || normalized === 'default' || normalized === 'auto') {
+        return turn.conversation.workerRig || workerBinding.rigId
+      }
+      if (normalized === 'orchestrator' || normalized === 'main') {
+        return turn.conversation.orchestratorRig || orchestratorBinding.rigId
+      }
+      if (normalized === 'utility') {
+        return utilityBinding.rigId
+      }
+      if (normalized === 'pc' || normalized === 'basalt' || normalized === 'rig-basalt-01') {
+        return 'rig-basalt-01'
+      }
+      if (normalized === 'mac' || normalized === 'splash' || normalized === 'mac-splash-01') {
+        return 'mac-splash-01'
+      }
+      return raw!.trim()
+    }
+
+    const targetRig = resolveTargetRigAlias(request.targetRig)
     const emitSub = (state: 'running' | 'done' | 'error', summary: string) => {
       this.emit({
         type: 'subagent:updated',
@@ -1012,6 +1035,7 @@ export class AgentLoop {
         rigId: targetRig,
         modelId: targetRig === workerBinding.rigId ? workerBinding.modelId : null,
       })
+      emitSub('running', `Running on ${target.rigId} (${target.model})...`)
       const readOnlyNames = new Set(['read_file', 'glob', 'grep', 'git_status', 'git_diff'])
       const mcpChildTools = (this.mcpManager?.getToolDefinitions() ?? []).map((tool) => ({
         name: tool.qualifiedName,
@@ -1032,7 +1056,7 @@ export class AgentLoop {
         {
           role: 'system',
           content: [
-            `You are a scoped subagent (${request.role}) working inside ${turn.workspace.rootPath}.`,
+            `You are a scoped Guallera subagent (role: ${request.role}) running on rig ${target.rigId} with model ${target.model}, working inside ${turn.workspace.rootPath}.`,
             request.readOnly ? 'Read-only mode: do not modify files.' : 'Complete the delegated task accurately and report concrete results.',
           ].join(' '),
         },
@@ -1080,9 +1104,9 @@ export class AgentLoop {
       const summary = finalText.trim() || 'Subagent completed with empty output.'
       emitSub('done', summary)
       return {
-        content: summary,
+        content: `[Subagent ${request.role} · rig=${target.rigId} · model=${target.model}]\n${summary}`,
         success: true,
-        data: { targetRig, role: request.role, model: target.model },
+        data: { targetRig: target.rigId, role: request.role, model: target.model },
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)

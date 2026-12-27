@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent, KeyboardEvent } from 'react'
+import type { FormEvent, KeyboardEvent, MouseEvent } from 'react'
 import {
   Archive,
   Check,
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
+  Copy,
   Cpu,
   FileCode2,
+  FileText,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -32,6 +34,9 @@ import { useAgentStore } from '../store/agent'
 import { useRigsStore } from '../store/rigs'
 import { useUIStore } from '../store/ui'
 import { cn, formatRelativeTime } from '../lib/utils'
+import { copyConversationContent } from '../lib/chatExport'
+import { ContextMenu } from './ContextMenu'
+import type { ContextMenuItem } from './ContextMenu'
 import { GualleraLogo } from './GualleraLogo'
 import { ResizeHandle } from './ResizeHandle'
 
@@ -174,6 +179,8 @@ function ConversationRow({ conversation, active, running, onSelect }: {
   onSelect: () => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
+  const [copiedBadge, setCopiedBadge] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [title, setTitle] = useState(conversation.title)
   const rowRef = useRef<HTMLDivElement>(null)
@@ -181,6 +188,73 @@ function ConversationRow({ conversation, active, running, onSelect }: {
   const setPinned = useDataStore((state) => state.setPinned)
   const setArchived = useDataStore((state) => state.setArchived)
   const removeConversation = useDataStore((state) => state.removeConversation)
+
+  const handleCopyEntireChat = async (includeThoughtsAndTools: boolean) => {
+    setMenuOpen(false)
+    const { messages, activeConversationId } = useDataStore.getState()
+    const res = await copyConversationContent(conversation, messages, activeConversationId, {
+      includeThoughtsAndTools,
+    })
+    if (res.ok) {
+      setCopiedBadge(true)
+      window.setTimeout(() => setCopiedBadge(false), 1400)
+    }
+  }
+
+  const onRowContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    if (renaming) return
+    event.preventDefault()
+    event.stopPropagation()
+    setMenuOpen(false)
+    setCtxMenu({ x: event.clientX, y: event.clientY })
+  }
+
+  const rowContextItems: ContextMenuItem[] = [
+    {
+      id: 'copy-chat',
+      label: 'Copy entire chat',
+      icon: <Copy size={13} strokeWidth={1.75} />,
+      onSelect: () => { void handleCopyEntireChat(false) },
+    },
+    {
+      id: 'copy-chat-full',
+      label: 'Copy with thoughts & tools',
+      icon: <FileText size={13} strokeWidth={1.75} />,
+      onSelect: () => { void handleCopyEntireChat(true) },
+    },
+    { type: 'separator', id: 'sep-1' },
+    {
+      id: 'rename',
+      label: 'Rename',
+      icon: <MessageSquare size={13} strokeWidth={1.75} />,
+      onSelect: () => {
+        setTitle(conversation.title)
+        setRenaming(true)
+      },
+    },
+    {
+      id: 'pin',
+      label: conversation.pinned ? 'Unpin' : 'Pin',
+      icon: conversation.pinned ? <PinOff size={13} strokeWidth={1.75} /> : <Pin size={13} strokeWidth={1.75} />,
+      onSelect: () => { void setPinned(conversation.id, !conversation.pinned) },
+    },
+    {
+      id: 'archive',
+      label: conversation.archived ? 'Unarchive' : 'Archive',
+      icon: <Archive size={13} strokeWidth={1.75} />,
+      onSelect: () => { void setArchived(conversation.id, !conversation.archived) },
+    },
+    { type: 'separator', id: 'sep-2' },
+    {
+      id: 'delete',
+      label: 'Delete',
+      icon: <Trash2 size={13} strokeWidth={1.75} />,
+      danger: true,
+      onSelect: () => {
+        if (window.confirm(`Delete “${conversation.title}”?`)) void removeConversation(conversation.id)
+      },
+    },
+  ]
 
   useEffect(() => setTitle(conversation.title), [conversation.title])
 
@@ -221,8 +295,9 @@ function ConversationRow({ conversation, active, running, onSelect }: {
   return (
     <div
       ref={rowRef}
-      className={cn('conversation-row', active && 'is-active', menuOpen && 'has-menu')}
+      className={cn('conversation-row', active && 'is-active', (menuOpen || Boolean(ctxMenu)) && 'has-menu')}
       onClick={onSelect}
+      onContextMenu={onRowContextMenu}
       onDoubleClick={() => {
         setTitle(conversation.title)
         setRenaming(true)
@@ -248,7 +323,9 @@ function ConversationRow({ conversation, active, running, onSelect }: {
         ) : (
           <span className="conversation-title" title={conversation.title}>{conversation.title}</span>
         )}
-        <span className="conversation-time">{formatRelativeTime(conversation.updatedAt)}</span>
+        {copiedBadge
+          ? <span className="conversation-copied"><Check size={11} strokeWidth={2.2} />Copied</span>
+          : <span className="conversation-time">{formatRelativeTime(conversation.updatedAt)}</span>}
       </div>
       <button
         type="button"
@@ -263,6 +340,8 @@ function ConversationRow({ conversation, active, running, onSelect }: {
       </button>
       {menuOpen && (
         <div className="conversation-menu" onClick={(event) => event.stopPropagation()}>
+          <button type="button" onClick={() => void handleCopyEntireChat(false)}><Copy size={13} />Copy entire chat</button>
+          <button type="button" onClick={() => void handleCopyEntireChat(true)}><FileText size={13} />Copy with thoughts &amp; tools</button>
           <button type="button" onClick={() => {
             setMenuOpen(false)
             setTitle(conversation.title)
@@ -278,6 +357,14 @@ function ConversationRow({ conversation, active, running, onSelect }: {
           }}><Archive size={13} />{conversation.archived ? 'Unarchive' : 'Archive'}</button>
           <button type="button" className="danger-action" onClick={deleteConversation}><Trash2 size={13} />Delete</button>
         </div>
+      )}
+      {ctxMenu && (
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          items={rowContextItems}
+          onClose={() => setCtxMenu(null)}
+        />
       )}
     </div>
   )

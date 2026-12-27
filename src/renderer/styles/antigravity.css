@@ -4101,6 +4101,105 @@
   color: var(--status-ok);
 }
 
+/* ==========================================================================
+   13. Floating Context Menu & Copy Feedback Toast
+   ========================================================================== */
+.context-menu {
+  position: fixed;
+  z-index: 2000;
+  min-width: 210px;
+  max-width: 290px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface-2);
+  box-shadow: var(--shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: popover-in 90ms ease-out;
+}
+
+.context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+  transition: background-color 90ms ease, color 90ms ease;
+}
+
+.context-menu-item:hover:not(:disabled) {
+  background: var(--bg-surface-3);
+}
+
+.context-menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.context-menu-item.is-danger {
+  color: var(--status-err);
+}
+
+.context-menu-item.is-danger:hover:not(:disabled) {
+  background: rgba(255, 128, 128, 0.12);
+}
+
+.context-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  flex: none;
+}
+
+.context-menu-item.is-danger .context-menu-icon {
+  color: var(--status-err);
+}
+
+.context-menu-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--border-hairline);
+}
+
+.copy-toast {
+  position: absolute;
+  top: 12px;
+  right: 18px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(153, 255, 228, 0.28);
+  background: #1C1C1C;
+  color: var(--status-ok);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+  animation: popover-in 110ms ease-out;
+}
+
+.conversation-copied {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  color: var(--status-ok);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+}
+
 /* Responsive Tweaks */
 @media (max-width: 960px) {
   .timeline-content,

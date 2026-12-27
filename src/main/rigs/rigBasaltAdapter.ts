@@ -36,6 +36,7 @@ import {
 
 const CONTEXT_LENGTHS = [32_768, 65_536, 131_072, 262_144, 524_288, 1_048_576] as const
 const QWEN_KV_FORMATS = ['nvfp4', 'int8', 'fp16', 'k8v4', 'k8v5'] as const
+const HY4_KV_FORMATS = ['fp16', 'int8', 'fp8', 'nvfp4'] as const
 const GIB = 1024 ** 3
 
 export interface BasaltAdapterOptions {
@@ -50,7 +51,9 @@ export interface BasaltAdapterOptions {
 
 export function basaltFamily(modelPath: string): BasaltModelFamily {
   const lower = modelPath.toLowerCase()
-  return /nemochonk|mistral5|mistral-5/.test(lower) ? 'mistral5' : 'qwen4'
+  if (/nemochonk|mistral5|mistral-5/.test(lower)) return 'mistral5'
+  if (/hy4|hy_v4/.test(lower)) return 'hy4flash'
+  return 'qwen4'
 }
 
 function allowedContext(value: number): number {
@@ -80,6 +83,20 @@ export function sanitizeBasaltParams(params: BasaltRuntimeParams): BasaltRuntime
       vision: /ud-q8_k_xl/i.test(modelPath) ? 'off' : 'dynamic',
     }
   }
+  if (family === 'hy4flash') {
+    const kvCacheFormat = HY4_KV_FORMATS.includes(params.kvCacheFormat as (typeof HY4_KV_FORMATS)[number])
+      ? params.kvCacheFormat
+      : 'fp16'
+    return {
+      modelPath,
+      contextLength,
+      kvCacheFormat,
+      drafter: params.drafter === 'off' ? 'off' : 'dfly2',
+      pleIo: params.pleIo === 'ram' ? 'ram' : 'direct',
+      routeTailSkip: safeRouteTailSkip(params.routeTailSkip),
+      vision: params.vision === 'off' ? 'off' : 'dynamic',
+    }
+  }
   const kvCacheFormat = QWEN_KV_FORMATS.includes(params.kvCacheFormat as (typeof QWEN_KV_FORMATS)[number])
     ? params.kvCacheFormat
     : 'nvfp4'
@@ -90,7 +107,7 @@ export function sanitizeBasaltParams(params: BasaltRuntimeParams): BasaltRuntime
     drafter: params.drafter === 'off' || params.drafter === 'mtp'
       ? params.drafter
       : 'dflash2',
-    pleIo: 'ram',
+    pleIo: params.pleIo === 'direct' ? 'direct' : 'ram',
     routeTailSkip: safeRouteTailSkip(params.routeTailSkip),
     vision: 'off',
   }
@@ -133,15 +150,29 @@ export function parseBasaltScript(
     contextLength: allowedContext(contextLength),
     kvCacheFormat: family === 'mistral5'
       ? kv === 'int8' ? 'int8' : 'fp8'
-      : QWEN_KV_FORMATS.includes(kv as (typeof QWEN_KV_FORMATS)[number])
-        ? kv as (typeof QWEN_KV_FORMATS)[number]
-        : 'nvfp4',
+      : family === 'hy4flash'
+        ? HY4_KV_FORMATS.includes(kv as (typeof HY4_KV_FORMATS)[number])
+          ? kv as (typeof HY4_KV_FORMATS)[number]
+          : 'fp16'
+        : QWEN_KV_FORMATS.includes(kv as (typeof QWEN_KV_FORMATS)[number])
+          ? kv as (typeof QWEN_KV_FORMATS)[number]
+          : 'nvfp4',
     drafter: family === 'mistral5'
       ? spec === '0' ? 'off' : 'mtp'
-      : drafter === 'off' || drafter === 'mtp' ? drafter : spec === '0' ? 'off' : 'dflash2',
-    pleIo: family === 'mistral5' ? 'off' : ple === 'off' ? 'off' : 'ram',
+      : family === 'hy4flash'
+        ? spec === '0' ? 'off' : 'dfly2'
+        : drafter === 'off' || drafter === 'mtp' ? drafter : spec === '0' ? 'off' : 'dflash2',
+    pleIo: family === 'mistral5'
+      ? 'off'
+      : family === 'hy4flash'
+        ? ple === 'ram' ? 'ram' : 'direct'
+        : ple === 'direct' ? 'direct' : 'ram',
     routeTailSkip: family === 'mistral5' ? 'off' : safeRouteTailSkip(routeTailSkip),
-    vision: family === 'mistral5' && !/ud-q8_k_xl/i.test(modelPath) ? 'dynamic' : 'off',
+    vision: family === 'mistral5' && !/ud-q8_k_xl/i.test(modelPath)
+      ? 'dynamic'
+      : family === 'hy4flash'
+        ? 'dynamic'
+        : 'off',
   }
   return sanitizeBasaltParams(parsed)
 }
@@ -151,15 +182,24 @@ export function generateBasaltScript(params: BasaltRuntimeParams): string {
   const model = quoteDoubleQuoted(sanitized.modelPath)
   const context = sanitized.contextLength
   const kv = sanitized.kvCacheFormat
-  if (basaltFamily(sanitized.modelPath) === 'mistral5') {
+  const family = basaltFamily(sanitized.modelPath)
+  if (family === 'mistral5') {
     const spec = sanitized.drafter === 'off' ? '0' : '4'
     const vision = sanitized.vision === 'off' ? '' : '  --vision dynamic \\\n'
     return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt"\nMODEL="\${MODEL:-${model}}"\nexec "$DIST/bin/basalt" serve "$MODEL" \\\n  --gpu 0 \\\n  --spec "\${SPEC:-${spec}}" \\\n  --max-context "\${CTX:-${context}}" \\\n  --kv "\${KV:-${kv}}" \\\n${vision}  --vram-reserve-mib "\${RESERVE:-128}" \\\n  --host "\${HOST:-0.0.0.0}" \\\n  --port "\${PORT:-8080}"\n`
   }
+  if (family === 'hy4flash') {
+    const spec = sanitized.drafter === 'off' ? '0' : '8'
+    const ple = sanitized.pleIo === 'ram' ? 'ram' : 'direct'
+    const routeDefault = sanitized.routeTailSkip === 'off' ? '' : sanitized.routeTailSkip
+    const visionLine = sanitized.vision === 'off' ? '' : '  --vision dynamic\n'
+    return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt"\nMODEL="\${MODEL:-${model}}"\nTS="\${TS-${routeDefault}}"\nARGS=(\n  "$MODEL"\n  --gpu 0\n  --spec "\${SPEC:-${spec}}"\n  --max-context "\${CTX:-${context}}"\n  --kv "\${KV:-${kv}}"\n  --ple-io "\${PLE:-${ple}}"\n${visionLine}  --vram-reserve-mib "\${RESERVE:-128}"\n  --host "\${HOST:-0.0.0.0}"\n  --port "\${PORT:-8080}"\n)\n[ -n "$TS" ] && ARGS+=(--route-tail-skip "$TS")\nexec "$DIST/bin/basalt" serve "\${ARGS[@]}"\n`
+  }
 
   const drafterLine = `  --drafter "\${DRAFTER:-${sanitized.drafter}}"\n`
+  const ple = sanitized.pleIo === 'direct' ? 'direct' : 'ram'
   const routeDefault = sanitized.routeTailSkip === 'off' ? '' : sanitized.routeTailSkip
-  return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt"\nMODEL="\${MODEL:-${model}}"\nTS="\${TS-${routeDefault}}"\nARGS=(\n  "$MODEL"\n  --gpu 0\n  --kv "\${KV:-${kv}}"\n  --max-context "\${CTX:-${context}}"\n${drafterLine}  --ple-io "\${PLE:-ram}"\n  --host "\${HOST:-0.0.0.0}"\n  --port "\${PORT:-8080}"\n)\n[ -n "$TS" ] && ARGS+=(--route-tail-skip "$TS")\n[ -n "\${RESERVE:-}" ] && ARGS+=(--vram-reserve-mib "$RESERVE")\nexec "$DIST/bin/basalt" serve "\${ARGS[@]}"\n`
+  return `#!/usr/bin/env bash\nDIST="$HOME/llm/src/basalt"\nMODEL="\${MODEL:-${model}}"\nTS="\${TS-${routeDefault}}"\nARGS=(\n  "$MODEL"\n  --gpu 0\n  --kv "\${KV:-${kv}}"\n  --max-context "\${CTX:-${context}}"\n${drafterLine}  --ple-io "\${PLE:-${ple}}"\n  --host "\${HOST:-0.0.0.0}"\n  --port "\${PORT:-8080}"\n)\n[ -n "$TS" ] && ARGS+=(--route-tail-skip "$TS")\n[ -n "\${RESERVE:-}" ] && ARGS+=(--vram-reserve-mib "$RESERVE")\nexec "$DIST/bin/basalt" serve "\${ARGS[@]}"\n`
 }
 
 function prettyBasaltName(filename: string): string {
@@ -497,9 +537,9 @@ export class BasaltAdapter {
     return sanitizeBasaltParams({
       modelPath,
       contextLength: 262_144,
-      kvCacheFormat: family === 'mistral5' ? 'fp8' : 'nvfp4',
-      drafter: family === 'mistral5' ? 'mtp' : 'dflash2',
-      pleIo: family === 'mistral5' ? 'off' : 'ram',
+      kvCacheFormat: family === 'mistral5' ? 'fp8' : family === 'hy4flash' ? 'fp16' : 'nvfp4',
+      drafter: family === 'mistral5' ? 'mtp' : family === 'hy4flash' ? 'dfly2' : 'dflash2',
+      pleIo: family === 'mistral5' ? 'off' : family === 'hy4flash' ? 'direct' : 'ram',
       routeTailSkip: 'off',
     })
   }

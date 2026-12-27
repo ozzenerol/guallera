@@ -412,16 +412,16 @@ export type RigState =
 
 export type RoleName = 'orchestrator' | 'worker' | 'utility'
 export type RigLifecycleAction = 'start' | 'stop' | 'restart' | 'status'
-export type BasaltModelFamily = 'mistral5' | 'qwen4'
+export type BasaltModelFamily = 'mistral5' | 'qwen4' | 'hy4flash'
 export type KvCacheFormat = 'fp8' | 'int8' | 'nvfp4' | 'fp16' | 'k8v4' | 'k8v5'
-export type BasaltDrafter = 'off' | 'dflash2' | 'mtp'
+export type BasaltDrafter = 'off' | 'dflash2' | 'mtp' | 'dfly2'
 
 export interface BasaltRuntimeParams {
   modelPath: string
   contextLength: number
   kvCacheFormat: KvCacheFormat
   drafter: BasaltDrafter
-  pleIo: 'off' | 'ram'
+  pleIo: 'off' | 'ram' | 'direct'
   routeTailSkip: string
   vision?: 'dynamic' | 'off'
 }

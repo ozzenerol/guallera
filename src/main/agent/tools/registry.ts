@@ -138,7 +138,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'spawn_subagent',
-    description: 'Delegate a scoped subtask to a child agent on the worker or specified rig.',
+    description: 'Delegate a scoped subtask to a child agent. Omit target_rig to use the default worker rig, or pass "worker", "orchestrator", "rig-basalt-01", or "mac-splash-01".',
     inputSchema: objectSchema({
       role: { type: 'string', minLength: 1, maxLength: 120 },
       target_rig: { type: 'string', minLength: 1, maxLength: 120 },
